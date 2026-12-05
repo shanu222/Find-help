@@ -1,8 +1,8 @@
 # Android app (APK and AAB)
 
 The app wraps the same web build with Capacitor. `capacitor.config.json` is included:
-- app id `com.resiliencetechlabs.qareeb`
-- name `Qareeb`
+- app id `com.resiliencetechlabs.findhelp`
+- name `Find Help`
 
 ## One-time setup
 ```bash

@@ -1,7 +1,7 @@
 {
-  "name": "qareeb",
+  "name": "find-help",
   "version": "1.0.0",
-  "description": "Qareeb: find anything near you",
+  "description": "Find Help: find anything near you, worldwide",
   "main": "index.js",
   "scripts": {
     "test": "node tests/server.test.mjs",
@@ -19,6 +19,7 @@
     "@fontsource/plus-jakarta-sans": "^5.3.0",
     "esbuild": "^0.28.2",
     "leaflet": "^1.9.4",
+    "libphonenumber-js": "^1.13.18",
     "pg": "^8.23.1"
   },
   "type": "module",

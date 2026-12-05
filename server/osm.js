@@ -4,7 +4,7 @@ import { config } from './config.js';
 import { pool } from './db.js';
 import { CATEGORIES, CAT } from '../shared/categories.js';
 
-const UA = `Qareeb/1.0 (local business finder; ${config.contactEmail})`;
+const UA = `FindHelp/1.0 (worldwide local business finder; ${config.contactEmail})`;
 const TAG_TO_CAT = new Map();
 for (const c of CATEGORIES) for (const t of c.osm) if (!TAG_TO_CAT.has(t)) TAG_TO_CAT.set(t, c.id);
 
@@ -95,30 +95,30 @@ function throttle(fn) {
   return run;
 }
 
-export async function geocode(q, near) {
+export async function geocode(q, near, lang = 'en') {
   const query = String(q).trim().slice(0, 120);
   if (query.length < 3) return [];
-  const key = `geo:v1:${query.toLowerCase()}:${near ? `${Math.round(near.lat * 10) / 10},${Math.round(near.lng * 10) / 10}` : ''}`;
+  const key = `geo:v2:${lang}:${query.toLowerCase()}:${near ? `${Math.round(near.lat * 10) / 10},${Math.round(near.lng * 10) / 10}` : ''}`;
   try {
     return await cached(key, 30, () => throttle(async () => {
-      const p = new URLSearchParams({ q: query, format: 'jsonv2', limit: '6', addressdetails: '1' });
+      const p = new URLSearchParams({ q: query, format: 'jsonv2', limit: '6', addressdetails: '1', 'accept-language': lang });
       if (near) { const d = 1.2; p.set('viewbox', `${near.lng - d},${near.lat + d},${near.lng + d},${near.lat - d}`); }
       const j = await fetchJson(`${config.nominatimUrl}/search?${p}`, {}, 12000);
-      return j.map((x) => ({ label: x.display_name, lat: +x.lat, lng: +x.lon, city: x.address?.city || x.address?.town || x.address?.village || x.address?.county || '' }));
+      return j.map((x) => ({ label: x.display_name, lat: +x.lat, lng: +x.lon, city: x.address?.city || x.address?.town || x.address?.village || x.address?.county || '', country: String(x.address?.country_code || '').toUpperCase() }));
     }));
   } catch (e) { console.warn('geocode unavailable:', e.message); return []; }
 }
 
-export async function reverse(lat, lng) {
-  const key = `rev:v1:${Math.round(lat * 1000) / 1000}:${Math.round(lng * 1000) / 1000}`;
+export async function reverse(lat, lng, lang = 'en') {
+  const key = `rev:v2:${lang}:${Math.round(lat * 1000) / 1000}:${Math.round(lng * 1000) / 1000}`;
   try {
     return await cached(key, 60, () => throttle(async () => {
-      const p = new URLSearchParams({ lat: String(lat), lon: String(lng), format: 'jsonv2', zoom: '17', addressdetails: '1' });
+      const p = new URLSearchParams({ lat: String(lat), lon: String(lng), format: 'jsonv2', zoom: '17', addressdetails: '1', 'accept-language': lang });
       const x = await fetchJson(`${config.nominatimUrl}/reverse?${p}`, {}, 12000);
       const a = x.address || {};
       const area = a.suburb || a.neighbourhood || a.quarter || a.residential || a.road || '';
       const city = a.city || a.town || a.village || a.county || '';
-      return { label: [area, city].filter(Boolean).join(', ') || x.display_name || '', address: x.display_name || '', city };
+      return { label: [area, city].filter(Boolean).join(', ') || x.display_name || '', address: x.display_name || '', city, country: String(a.country_code || '').toUpperCase() };
     }));
-  } catch (e) { console.warn('reverse geocode unavailable:', e.message); return { label: '', address: '', city: '' }; }
+  } catch (e) { console.warn('reverse geocode unavailable:', e.message); return { label: '', address: '', city: '', country: '' }; }
 }

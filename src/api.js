@@ -1,6 +1,6 @@
 // API client, session, saved places and the user's location.
-export const API = String(window.QR_API || '').replace(/\/+$/, '');
-const K = { session: 'qareeb.session', loc: 'qareeb.loc', saved: 'qareeb.saved', draft: 'qareeb.draft', recent: 'qareeb.recent' };
+export const API = String(window.FH_API || '').replace(/\/+$/, '');
+const K = { session: 'findhelp.session', loc: 'findhelp.loc', saved: 'findhelp.saved', draft: 'findhelp.draft', recent: 'findhelp.recent' };
 const get = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v ?? d; } catch (e) { return d; } };
 const set = (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage full or blocked */ } };
 
@@ -12,7 +12,7 @@ export function setSession(token, user) { session.token = token; session.user = 
 export class ApiError extends Error { constructor(msg, status, code) { super(msg); this.status = status; this.code = code; } }
 
 export async function api(path, { method = 'GET', body, raw, signal } = {}) {
-  if (!API) throw new ApiError('The Qareeb server is not connected in this preview.', 0, 'no_api');
+  if (!API) throw new ApiError('The Find Help server is not connected in this preview.', 0, 'no_api');
   let res;
   try {
     res = await fetch(API + path, {
@@ -60,3 +60,14 @@ export function toggleSaved(item) {
 export const recent = { list: get(K.recent, []) };
 export function addRecent(q) { recent.list = [q, ...recent.list.filter((x) => x !== q)].slice(0, 6); set(K.recent, recent.list); }
 export const draft = { get: () => get(K.draft, null), set: (d) => set(K.draft, d), clear: () => set(K.draft, null) };
+
+// ---- country + units (country follows the chosen location; the user can also pick one) ----
+export const prefs = Object.assign({ country: '', countrySource: '', units: 'auto' }, get('findhelp.prefs', {}));
+export function setPrefs(p) { Object.assign(prefs, p); set('findhelp.prefs', prefs); }
+export const lang = (() => { try { return (navigator.language || 'en').slice(0, 2).toLowerCase(); } catch (e) { return 'en'; } })();
+export const deviceTz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } })();
+/** Best first guess of the country from the device language (e.g. "en-PK", "fr-CA"). */
+export function localeCountry() {
+  try { for (const l of navigator.languages || [navigator.language]) { const m = /^[a-z]{2,3}[-_]([A-Z]{2})$/i.exec(l || ''); if (m) return m[1].toUpperCase(); } } catch (e) { /* none */ }
+  return '';
+}

@@ -1,6 +1,6 @@
 {
-  "name": "Qareeb: find anything near you",
-  "short_name": "Qareeb",
+  "name": "Find Help: find anything near you",
+  "short_name": "Find Help",
   "description": "Find electricians, plumbers, hotels, car washes, clinics and every service near you. List your business free.",
   "start_url": "./",
   "scope": "./",

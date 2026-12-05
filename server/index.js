@@ -1,4 +1,4 @@
-// Qareeb API server (Railway): accounts, listings, nearby search, reviews, reports, photos, map data.
+// Find Help API server (Railway): accounts, listings, nearby search, reviews, reports, photos, map data.
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
@@ -6,7 +6,9 @@ import { config, checkConfig, originAllowed, r2Enabled } from './config.js';
 import * as db from './db.js';
 import { putImage, getFile, ownPhotoUrl } from './storage.js';
 import { nearbyPlaces, geocode, reverse } from './osm.js';
-import { CAT, DAYS, hasBadWords, normalizePhone, distanceKm } from '../shared/categories.js';
+import { CAT, DAYS, hasBadWords, distanceKm, validTimeZone } from '../shared/categories.js';
+import { isCountry } from '../shared/countries.js';
+import { normalizePhone } from '../shared/phone.js';
 
 const scrypt = promisify(crypto.scrypt);
 const q = (...a) => db.pool.query(...a);
@@ -63,7 +65,8 @@ async function currentUser(req) {
   const u = await q('SELECT * FROM users WHERE id = $1', [rows[0].user_id]);
   return u.rows[0] || null;
 }
-const publicUser = (u) => ({ id: String(u.id), name: u.name, email: u.email, phone: u.phone || null });
+const publicUser = (u) => ({ id: String(u.id), name: u.name, email: u.email, phone: u.phone || null, country: u.country || '' });
+const countryOf = (v) => (isCountry(v) ? String(v).toUpperCase() : '');
 const cleanEmail = (e) => { const s = String(e || '').trim().toLowerCase(); return /^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(s) ? s : null; };
 const cleanText = (t, max) => String(t ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').replace(/[ \t]+/g, ' ').trim().slice(0, max);
 
@@ -80,8 +83,11 @@ function validHours(h) {
   return out;
 }
 
-function validateListing(b, partial = false) {
+function validateListing(b, partial = false, current = null) {
   const out = {};
+  if (b.country !== undefined) out.country = countryOf(b.country);
+  const cc = out.country ?? current?.country ?? '';
+  if (b.tz !== undefined) out.tz = b.tz && validTimeZone(b.tz) ? String(b.tz) : null;
   const need = (k) => !partial || b[k] !== undefined;
   if (need('kind')) { if (!['shop', 'worker'].includes(b.kind)) throw bad('Choose whether this is a shop or a person who offers a service.'); out.kind = b.kind; }
   if (need('category')) { if (!CAT[b.category]) throw bad('Choose a category.'); out.category = b.category; }
@@ -90,8 +96,8 @@ function validateListing(b, partial = false) {
     if (hasBadWords(n)) throw bad('Please use a respectful name.'); out.name = n;
   }
   if (b.description !== undefined) { const d = cleanText(b.description, 600); if (hasBadWords(d)) throw bad('Please keep the description respectful.'); out.description = d; }
-  if (need('phone')) { const p = normalizePhone(b.phone); if (!p) throw bad('Enter a valid phone number, for example 0300 1234567.'); out.phone = p; }
-  if (b.whatsapp !== undefined) { if (!b.whatsapp) out.whatsapp = null; else { const w = normalizePhone(b.whatsapp); if (!w) throw bad('Enter a valid WhatsApp number.'); out.whatsapp = w; } }
+  if (need('phone')) { const p = normalizePhone(b.phone, cc); if (!p) throw bad('Enter a valid phone number for this country, or start it with + and the country code.'); out.phone = p; }
+  if (b.whatsapp !== undefined) { if (!b.whatsapp) out.whatsapp = null; else { const w = normalizePhone(b.whatsapp, cc); if (!w) throw bad('Enter a valid WhatsApp number.'); out.whatsapp = w; } }
   if (b.website !== undefined) {
     if (!b.website) out.website = null;
     else { let u; try { u = new URL(String(b.website).trim()); } catch { throw bad('Enter a full website address starting with https://'); } if (!/^https?:$/.test(u.protocol)) throw bad('Website must start with https://'); out.website = u.href.slice(0, 200); }
@@ -116,7 +122,7 @@ function validateListing(b, partial = false) {
 
 function listingView(r, me) {
   return {
-    id: String(r.id), source: 'qareeb', kind: r.kind, category: r.category, name: r.name, description: r.description,
+    id: String(r.id), source: 'findhelp', country: r.country || '', tz: r.tz || null, kind: r.kind, category: r.category, name: r.name, description: r.description,
     phone: r.phone, whatsapp: r.whatsapp, website: r.website, address: r.address, city: r.city, lat: r.lat, lng: r.lng,
     service_km: r.service_km, hours: r.hours, price_level: r.price_level, photos: r.photos,
     rating: r.rating_count ? Math.round((r.rating_sum / r.rating_count) * 10) / 10 : null, reviews: r.rating_count,
@@ -124,6 +130,8 @@ function listingView(r, me) {
     distance: r.distance != null ? Math.round(r.distance * 100) / 100 : undefined,
   };
 }
+
+const langOf = (url) => { const l = String(url.searchParams.get('lang') || '').toLowerCase().slice(0, 2); return /^[a-z]{2}$/.test(l) ? l : 'en'; };
 
 function coords(url) {
   const lat = Number(url.searchParams.get('lat')); const lng = Number(url.searchParams.get('lng'));
@@ -137,7 +145,7 @@ async function route(req, res, url) {
 
   if (p === '/' || p === '/api/health') {
     let ok = false; try { await q('SELECT 1'); ok = true; } catch { /* reported */ }
-    return json(res, ok ? 200 : 503, { ok, service: 'qareeb', db: ok, storage: r2Enabled() ? 'cloudflare-r2' : 'database' });
+    return json(res, ok ? 200 : 503, { ok, service: 'find-help', db: ok, storage: r2Enabled() ? 'cloudflare-r2' : 'database' });
   }
 
   if (p.startsWith('/api/files/') && m === 'GET') {
@@ -161,9 +169,11 @@ async function route(req, res, url) {
     if (hasBadWords(name)) throw bad('Please use a respectful name.');
     if (!email) throw bad('Enter a valid email address.');
     if (pw.length < 8 || pw.length > 128) throw bad('Use a password with at least 8 characters.');
-    const phone = b.phone ? normalizePhone(b.phone) : null;
+    const country = countryOf(b.country);
+    const phone = b.phone ? normalizePhone(b.phone, country) : null;
+    if (b.phone && !phone) throw bad('Enter a valid phone number, or leave it empty.');
     try {
-      const { rows } = await q('INSERT INTO users (email, pass_hash, name, phone) VALUES ($1,$2,$3,$4) RETURNING *', [email, await hashPassword(pw), name, phone]);
+      const { rows } = await q('INSERT INTO users (email, pass_hash, name, phone, country) VALUES ($1,$2,$3,$4,$5) RETURNING *', [email, await hashPassword(pw), name, phone, country]);
       return json(res, 201, { token: await newSession(rows[0].id), user: publicUser(rows[0]) });
     } catch (e) { if (e.code === '23505') throw new HttpError(409, 'email_taken', 'An account with this email already exists. Sign in instead.'); throw e; }
   }
@@ -182,8 +192,9 @@ async function route(req, res, url) {
   if (p === '/api/me' && m === 'PATCH') {
     const u = requireUser(); const b = await readJson(req);
     const name = b.name !== undefined ? cleanText(b.name, 40) : u.name; if (name.length < 2 || hasBadWords(name)) throw bad('Enter a respectful name.');
-    const phone = b.phone !== undefined ? (b.phone ? normalizePhone(b.phone) : null) : u.phone; if (b.phone && !phone) throw bad('Enter a valid phone number.');
-    const { rows } = await q('UPDATE users SET name=$2, phone=$3 WHERE id=$1 RETURNING *', [u.id, name, phone]);
+    const country = b.country !== undefined ? countryOf(b.country) : u.country || '';
+    const phone = b.phone !== undefined ? (b.phone ? normalizePhone(b.phone, country) : null) : u.phone; if (b.phone && !phone) throw bad('Enter a valid phone number.');
+    const { rows } = await q('UPDATE users SET name=$2, phone=$3, country=$4 WHERE id=$1 RETURNING *', [u.id, name, phone, country]);
     return json(res, 200, { user: publicUser(rows[0]) });
   }
   if (p === '/api/me' && m === 'DELETE') {
@@ -227,11 +238,11 @@ async function route(req, res, url) {
   if (p === '/api/geocode' && m === 'GET') {
     if (limited('geo:' + ip, 120, 60000)) throw new HttpError(429, 'rate_limited', 'Too many searches. Wait a moment.');
     const near = url.searchParams.get('lat') ? coords(url) : null;
-    return json(res, 200, { results: await geocode(url.searchParams.get('q') || '', near) });
+    return json(res, 200, { results: await geocode(url.searchParams.get('q') || '', near, langOf(url)) });
   }
   if (p === '/api/reverse' && m === 'GET') {
-    if (limited('geo:' + ip, 120, 60000)) return json(res, 200, { label: '', address: '', city: '' });
-    const { lat, lng } = coords(url); return json(res, 200, await reverse(lat, lng));
+    if (limited('geo:' + ip, 120, 60000)) return json(res, 200, { label: '', address: '', city: '', country: '' });
+    const { lat, lng } = coords(url); return json(res, 200, await reverse(lat, lng, langOf(url)));
   }
 
   // --- listings ---
@@ -266,7 +277,7 @@ async function route(req, res, url) {
     if (!sub && m === 'PATCH') {
       if (!mine) throw new HttpError(403, 'forbidden', 'Only the owner can edit this listing.');
       const b = await readJson(req, 32768);
-      const v = validateListing(b, true);
+      const v = validateListing(b, true, biz);
       if (b.status !== undefined) { if (!['active', 'paused'].includes(b.status) || biz.status === 'hidden') throw bad('This listing is under review.'); v.status = b.status; }
       const cols = Object.keys(v); if (!cols.length) return json(res, 200, { business: listingView(biz, me) });
       const vals = cols.map((k) => (k === 'hours' ? JSON.stringify(v[k]) : v[k]));
@@ -350,7 +361,7 @@ export function createServer() {
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {
   checkConfig(); db.connect(); await db.migrate();
   const server = createServer();
-  server.listen(config.port, () => console.log(`Qareeb API on :${config.port}`));
+  server.listen(config.port, () => console.log(`Find Help API on :${config.port}`));
   const stop = () => server.close(() => process.exit(0));
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
 }

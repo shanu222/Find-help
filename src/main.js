@@ -1,6 +1,8 @@
-// Qareeb web app: explore nearby, categories, map, details, add/edit listings, account.
-import { CATEGORIES, CAT, GROUPS, POPULAR, DAYS, openStatus, fmt12, distanceKm, normalizePhone } from '../shared/categories.js';
-import { api, API, ApiError, session, setSession, signedIn, loc, setLoc, hasLoc, locate, saved, isSaved, toggleSaved, recent, addRecent, draft, photoUrl } from './api.js';
+// Find Help web app: explore nearby, categories, map, details, add/edit listings, account.
+import { CATEGORIES, CAT, GROUPS, DAYS, openStatus, fmtTime, distanceKm, matchCategories } from '../shared/categories.js';
+import { countryProfile, COUNTRY_CODES, countryName, isCountry } from '../shared/countries.js';
+import { normalizePhone, formatPhone, phoneExample } from '../shared/phone.js';
+import { api, API, ApiError, session, setSession, signedIn, loc, setLoc, hasLoc, locate, saved, isSaved, toggleSaved, recent, addRecent, draft, photoUrl, prefs, setPrefs, lang, deviceTz, localeCountry } from './api.js';
 import { resultsMap, pinPicker, miniMap, dispose } from './map.js';
 import { shrinkImage } from './image.js';
 
@@ -8,18 +10,36 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const view = $('#view');
-const DEFAULT_LOC = { lat: 33.6844, lng: 73.0479, label: 'Islamabad' };
+const WORLD = { lat: 20, lng: 10 };
 const DAYNAME = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday', sun: 'Sunday' };
-const PRICE = ['', '₨ Budget', '₨₨ Moderate', '₨₨₨ Premium'];
-const SYN = {
-  electrician: ['bijli', 'electric', 'wiring', 'ups', 'light', 'fan'], plumber: ['nalka', 'pipe', 'water', 'tap', 'leak', 'sanitary'], 'ac-repair': ['ac', 'fridge', 'air condition', 'cooling', 'freezer'],
-  carpenter: ['wood', 'door', 'furniture repair', 'tarkhan'], painter: ['paint', 'rang'], mason: ['mistri', 'construction', 'builder', 'raj', 'contractor'], cleaner: ['maid', 'maasi', 'safai', 'cleaning', 'sofa'],
-  restaurant: ['food', 'khana', 'dhaba', 'biryani', 'karahi', 'dinner', 'lunch'], 'fast-food': ['burger', 'pizza', 'shawarma', 'fries'], cafe: ['tea', 'chai', 'coffee'], bakery: ['cake', 'mithai', 'sweets', 'bread'],
-  hotel: ['stay', 'room', 'lodge', 'motel'], 'guest-house': ['hostel', 'rooms'], 'car-wash': ['wash', 'service station', 'car cleaning'], mechanic: ['garage', 'workshop', 'car repair', 'mistri'], fuel: ['petrol', 'diesel', 'pump', 'cng'],
-  pharmacy: ['medical store', 'medicine', 'chemist', 'dawai'], clinic: ['doctor', 'gp', 'physician'], hospital: ['emergency', 'er'], lab: ['test', 'blood test', 'x-ray', 'chughtai'], barber: ['nai', 'hair', 'haircut', 'salon'],
-  beauty: ['parlour', 'makeup', 'bridal', 'mehndi'], tailor: ['darzi', 'stitching', 'silai'], laundry: ['dhobi', 'dry clean', 'washing'], tuition: ['teacher', 'tutor', 'academy', 'coaching', 'quran'], grocery: ['kiryana', 'store', 'mart', 'general store'],
-  butcher: ['qasai', 'meat', 'chicken', 'gosht'], 'mobile-repair': ['phone', 'mobile', 'screen'], movers: ['shifting', 'truck', 'loader'], courier: ['tcs', 'leopards', 'post', 'parcel'], bank: ['atm', 'cash'], property: ['estate', 'rent', 'house for rent', 'plot'],
+
+// ---------------- country behaviour ----------------
+// The app adapts to the country of the chosen location: names of services, currency, distance units,
+// 12/24-hour clock, first day of the week and phone number format.
+let R = countryProfile(prefs.country);
+function setCountry(cc, source) {
+  cc = isCountry(cc) ? cc.toUpperCase() : '';
+  if (!cc) return false;
+  if (source === 'guess' && prefs.countrySource && prefs.countrySource !== 'guess') return false;
+  const changed = cc !== R.cc;
+  setPrefs({ country: cc, countrySource: source }); R = countryProfile(cc); updateLocLabel();
+  return changed;
+}
+const catName = (id) => R.names[id] || CAT[id]?.name || '';
+const useMiles = () => (prefs.units === 'mi' ? true : prefs.units === 'km' ? false : R.miles);
+const KM_PER_MI = 1.609344;
+const distText = (km) => {
+  if (km == null) return '';
+  if (useMiles()) { const mi = km / KM_PER_MI; return mi < 0.1 ? `${Math.round(km * 3280.84)} ft` : `${mi < 10 ? mi.toFixed(1) : Math.round(mi)} mi`; }
+  return km < 1 ? `${Math.round(km * 1000)} m` : `${km < 10 ? km.toFixed(1) : Math.round(km)} km`;
 };
+const rangeText = (km) => (useMiles() ? `${Math.max(1, Math.round(km / KM_PER_MI))} mi` : `${Math.round(km)} km`);
+const radiusSteps = () => (useMiles() ? [1, 2, 5, 10, 15].map((m) => [+(m * KM_PER_MI).toFixed(3), `${m} mi`]) : [1, 3, 5, 10, 25].map((k) => [k, `${k} km`]));
+const priceLabels = () => { const s = R.symbol; const one = [...s].length === 1; return ['', `${s} Budget`, `${one ? s.repeat(2) : s} Moderate`, `${one ? s.repeat(3) : s} Premium`]; };
+const tfmt = (t) => fmtTime(t, R.hour12);
+const weekOrder = () => { const i = (R.firstDay || 1) - 1; return [...DAYS.slice(i), ...DAYS.slice(0, i)]; };
+const todayIn = (tz) => { try { if (tz) return new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' }).format(new Date()).toLowerCase().slice(0, 3); } catch (e) { /* device day */ } return DAYS[(new Date().getDay() + 6) % 7]; };
+const phoneHint = (cc) => phoneExample(cc || R.cc || 'US');
 
 let cleanup = [];
 const items = new Map(); // id -> item, for opening details from lists
@@ -31,10 +51,9 @@ function toast(text, kind = '') {
   const t = document.createElement('div'); t.className = 'toast ' + kind; t.textContent = text; root.appendChild(t);
   setTimeout(() => t.remove(), 3200);
 }
-const kmText = (d) => (d == null ? '' : d < 1 ? `${Math.round(d * 1000)} m` : `${d < 10 ? d.toFixed(1) : Math.round(d)} km`);
 const starText = (r, n) => (r ? `<span class="stars">★ ${r.toFixed(1)}</span><span>(${n})</span>` : '');
 const telHref = (p) => 'tel:' + p;
-const waHref = (p, name) => `https://wa.me/${String(p).replace(/\D/g, '')}?text=${encodeURIComponent(`Assalam o Alaikum! I found ${name} on Qareeb.`)}`;
+const waHref = (p, name) => `https://wa.me/${String(p).replace(/\D/g, '')}?text=${encodeURIComponent(`Hello! I found ${name} on Find Help.`)}`;
 const dirHref = (it) => `https://www.google.com/maps/dir/?api=1&destination=${it.lat},${it.lng}`;
 const ICON = {
   back: '<svg viewBox="0 0 24 24"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z" fill="currentColor"/></svg>',
@@ -74,22 +93,30 @@ window.addEventListener('popstate', () => {
 });
 
 // ---------------- location ----------------
-function updateLocLabel() { $('#loclabel').textContent = hasLoc() ? (loc.label || 'Your location') : 'Choose your area'; }
+function updateLocLabel() {
+  const el = $('#loclabel'); if (!el) return;
+  el.textContent = hasLoc() ? (loc.label || 'Your location') : 'Choose your area';
+  const f = $('#locflag'); if (f) { f.textContent = R.cc ? R.flag : '🌍'; f.title = R.cc ? R.name : 'Worldwide'; }
+}
+// After the location changes, follow its country (re-renders if the country changed).
+function followCountry(cc) { if (setCountry(cc, 'location')) { toast(`${R.flag} Showing ${R.name}`, 'ok'); render(); } }
 async function useGps() {
   const p = await locate();
   setLoc({ lat: p.lat, lng: p.lng, label: 'Current location', auto: true }); updateLocLabel();
-  api(`/api/reverse?lat=${p.lat}&lng=${p.lng}`).then((r) => { if (r.label && loc.lat === p.lat) { setLoc({ label: r.label }); updateLocLabel(); } }).catch(() => {});
+  api(`/api/reverse?lat=${p.lat}&lng=${p.lng}&lang=${lang}`).then((r) => { if (loc.lat === p.lat) { if (r.label) { setLoc({ label: r.label }); updateLocLabel(); } if (r.country) followCountry(r.country); } }).catch(() => {});
 }
 function locationSheet(first = false) {
-  const el = sheet(`<h2>${first ? 'Where are you?' : 'Change your area'}</h2><p class="muted">We show businesses and workers near this place.</p>
+  const el = sheet(`<h2>${first ? 'Where are you?' : 'Change your area'}</h2><p class="muted">We show businesses and workers near this place, anywhere in the world.</p>
     <button class="btn primary wide" data-a="gps">${ICON.gps} Use my current location</button>
-    <div class="field" style="margin-top:16px"><label for="area-q">Or search an area</label><input class="inp" id="area-q" placeholder="e.g. Saddar Rawalpindi, DHA Lahore" autocomplete="off"></div>
+    <div class="field" style="margin-top:16px"><label for="area-q">Or search a city or area</label><input class="inp" id="area-q" placeholder="${R.cc ? `e.g. a street, area or city in ${esc(R.name)}` : 'e.g. Camden London, Dubai Marina, Gulberg Lahore'}" autocomplete="off"></div>
     <div id="area-res" class="suggest" style="position:static;box-shadow:none;padding:0"></div>
-    ${first ? '<button class="btn wide" data-a="skip" style="margin-top:8px">Skip for now (Islamabad)</button>' : ''}`, {
+    <button class="countryrow" data-a="country"><span class="fl">${R.cc ? R.flag : '🌍'}</span><span><small>Country</small><b>${R.cc ? esc(R.name) : 'Choose your country'}</b></span><span class="muted">Change ›</span></button>
+    ${first ? '<button class="btn wide" data-a="skip" style="margin-top:8px">Not now</button>' : ''}`, {
     onAction: async (a, b) => {
       if (a === 'gps') { b.innerHTML = '<span class="spin"></span> Finding you…'; try { await useGps(); closeSheet(); render(); } catch (e) { toast(e.message, 'bad'); b.innerHTML = `${ICON.gps} Use my current location`; } }
-      if (a === 'skip') { setLoc({ ...DEFAULT_LOC, auto: false }); updateLocLabel(); closeSheet(); render(); }
-      if (a.startsWith('area:')) { const r = areaResults[+a.slice(5)]; setLoc({ lat: r.lat, lng: r.lng, label: r.label.split(',').slice(0, 2).join(','), auto: false }); updateLocLabel(); closeSheet(); render(); }
+      if (a === 'skip') { closeSheet(); render(); }
+      if (a === 'country') { countrySheet(); }
+      if (a.startsWith('area:')) { const r = areaResults[+a.slice(5)]; setLoc({ lat: r.lat, lng: r.lng, label: r.label.split(',').slice(0, 2).join(','), auto: false }); updateLocLabel(); closeSheet(); if (!(r.country && setCountry(r.country, 'location'))) render(); else { toast(`${R.flag} Showing ${R.name}`, 'ok'); render(); } }
     },
   });
   let areaResults = []; let t = null;
@@ -100,26 +127,45 @@ function locationSheet(first = false) {
       $('#area-res', el).innerHTML = '<p class="muted" style="padding:8px">Searching…</p>';
       try {
         const near = hasLoc() ? `&lat=${loc.lat}&lng=${loc.lng}` : '';
-        areaResults = (await api(`/api/geocode?q=${encodeURIComponent(v)}${near}`)).results;
+        areaResults = (await api(`/api/geocode?q=${encodeURIComponent(v)}${near}&lang=${lang}`)).results;
         $('#area-res', el).innerHTML = areaResults.length ? areaResults.map((r, i) => `<button data-a="area:${i}"><span class="ic">📍</span><span><b>${esc(r.label.split(',').slice(0, 2).join(','))}</b><small>${esc(r.label)}</small></span></button>`).join('') : '<p class="muted" style="padding:8px">No places found. Try another name.</p>';
       } catch (err) { $('#area-res', el).innerHTML = `<p class="err">${esc(err.message)}</p>`; }
     }, 450);
   });
 }
-const here = () => (hasLoc() ? { lat: loc.lat, lng: loc.lng } : DEFAULT_LOC);
+const here = () => (hasLoc() ? { lat: loc.lat, lng: loc.lng } : WORLD);
+
+// Country + units picker.
+function countrySheet() {
+  const list = COUNTRY_CODES.map((cc) => ({ cc, name: countryName(cc), flag: countryProfile(cc).flag })).sort((a, b) => a.name.localeCompare(b.name));
+  const el = sheet(`<h2>Country & units</h2><p class="muted">Find Help works worldwide. Your country sets service names, currency, phone format and the clock. It changes on its own when you choose a place in another country.</p>
+    <div class="field"><label>Distance</label><div class="chips">${[['auto', `Automatic (${R.miles ? 'miles' : 'km'})`], ['km', 'Kilometres'], ['mi', 'Miles']].map(([v, l]) => `<button class="chip ${prefs.units === v ? 'on' : ''}" data-a="u:${v}">${l}</button>`).join('')}</div></div>
+    <div class="field"><label for="cq">Country</label><input class="inp" id="cq" placeholder="Search countries" autocomplete="off"></div>
+    <div class="clist" id="clist"></div>`, {
+    onAction: (a) => {
+      if (a.startsWith('u:')) { setPrefs({ units: a.slice(2) }); $$('[data-a^="u:"]', el).forEach((x) => x.classList.toggle('on', x.dataset.a === a)); render(); }
+      if (a.startsWith('c:')) {
+        setCountry(a.slice(2), 'manual'); closeSheet(); toast(`${R.flag} ${R.name} selected`, 'ok');
+        render(); if (!hasLoc()) setTimeout(() => locationSheet(false), 80);
+      }
+    },
+  });
+  const draw = () => {
+    const q = $('#cq', el).value.trim().toLowerCase();
+    $('#clist', el).innerHTML = list.filter((c) => !q || c.name.toLowerCase().includes(q) || c.cc.toLowerCase() === q).map((c) => `<button data-a="c:${c.cc}" class="${c.cc === R.cc ? 'on' : ''}"><span class="fl">${c.flag}</span>${esc(c.name)}</button>`).join('') || '<p class="muted">No country found.</p>';
+  };
+  $('#cq', el).addEventListener('input', draw); draw();
+}
 
 // ---------------- data ----------------
-function matchCategories(q) {
-  const s = q.trim().toLowerCase(); if (!s) return [];
-  return CATEGORIES.filter((c) => c.name.toLowerCase().includes(s) || c.id.includes(s) || (SYN[c.id] || []).some((w) => w.includes(s) || s.includes(w)));
-}
+const findCats = (q) => matchCategories(q, R.names);
 function merge(own, osm) {
   const out = [...own];
   for (const p of osm) {
     const dup = own.some((o) => o.name.toLowerCase() === p.name.toLowerCase() && distanceKm(o, p) < 0.2);
     if (!dup) out.push(p);
   }
-  return out.sort((a, b) => (a.distance - (a.source === 'qareeb' ? 0.25 : 0)) - (b.distance - (b.source === 'qareeb' ? 0.25 : 0)));
+  return out.sort((a, b) => (a.distance - (a.source === 'findhelp' ? 0.25 : 0)) - (b.distance - (b.source === 'findhelp' ? 0.25 : 0)));
 }
 async function fetchNearby({ cat = null, q = '', radius = 10, osm = true, at = here() } = {}) {
   const p = new URLSearchParams({ lat: at.lat, lng: at.lng, radius });
@@ -132,7 +178,7 @@ async function fetchNearby({ cat = null, q = '', radius = 10, osm = true, at = h
 
 // ---------------- cards ----------------
 function statusOf(it) {
-  if (it.source === 'qareeb') return openStatus(it.hours);
+  if (it.source === 'findhelp') return openStatus(it.hours, { tz: it.tz, hour12: R.hour12 });
   if (it.hoursText === '24/7') return { open: true, label: 'Open 24 hours' };
   return { open: null, label: it.hoursText ? 'Hours: ' + it.hoursText : '' };
 }
@@ -140,14 +186,14 @@ function cardHtml(it) {
   const c = CAT[it.category] || { icon: '📍', name: '' };
   const st = statusOf(it);
   const photo = it.photos?.[0] || it.photo;
-  const href = it.source === 'qareeb' ? `#/p/${it.id}` : `#/o/${encodeURIComponent(it.id)}`;
+  const href = it.source === 'findhelp' ? `#/p/${it.id}` : `#/o/${encodeURIComponent(it.id)}`;
   const phone = it.whatsapp || it.phone;
   return `<article class="card" data-id="${esc(it.id)}">
     <a class="ph" href="${href}" aria-label="${esc(it.name)}">${photo ? `<img src="${esc(photoUrl(photo))}" alt="" loading="lazy">` : c.icon}</a>
     <div class="bd"><a href="${href}"><h3>${esc(it.name)}</h3></a>
-      <div class="meta"><b>${esc(c.name)}</b>${it.distance != null ? `<span>${kmText(it.distance)}</span>` : ''}${starText(it.rating, it.reviews)}</div>
+      <div class="meta"><b>${esc(catName(it.category) || c.name)}</b>${it.distance != null ? `<span>${distText(it.distance)}</span>` : ''}${starText(it.rating, it.reviews)}</div>
       <div class="meta">${st.open === true ? `<span class="open">${esc(st.label)}</span>` : st.open === false ? `<span class="closed">${esc(st.label)}</span>` : ''}
-        ${it.source === 'qareeb' ? (it.kind === 'worker' ? `<span class="badge go">Comes to you${it.service_km ? ` · ${Math.round(it.service_km)} km` : ''}</span>` : '<span class="badge own">✓ On Qareeb</span>') : '<span class="badge osm">Map listing</span>'}</div>
+        ${it.source === 'findhelp' ? (it.kind === 'worker' ? `<span class="badge go">Comes to you${it.service_km ? ` · ${rangeText(it.service_km)}` : ''}</span>` : '<span class="badge own">✓ On Find Help</span>') : '<span class="badge osm">Map listing</span>'}</div>
       <div class="acts">${it.phone ? `<a href="${telHref(it.phone)}">📞 Call</a>` : ''}${it.whatsapp ? `<a class="wa" href="${waHref(it.whatsapp, it.name)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<a href="${dirHref(it)}" target="_blank" rel="noopener">🧭 Directions</a></div>
     </div>
     <button class="save ${isSaved(it.id) ? 'on' : ''}" data-save="${esc(it.id)}" aria-label="Save">${isSaved(it.id) ? ICON.saved : ICON.save}</button>
@@ -162,18 +208,19 @@ function bindSave(root) {
     toast(on ? 'Saved' : 'Removed from saved', on ? 'ok' : '');
   });
 }
+const needLocHtml = () => `<div class="empty"><span class="big">📍</span><b>Where should we look?</b><p>Share your location or search any city or area in the world.</p><button class="btn primary" onclick="FH.pickArea()">Choose your area</button></div>`;
 const skeleton = (n = 4) => Array.from({ length: n }, () => '<div class="skel"></div>').join('');
 const emptyHtml = (title, text, cta = true) => `<div class="empty"><span class="big">🔎</span><b>${title}</b>${text}${cta ? '<div style="margin-top:14px"><a class="btn primary" href="#/add">+ List a business here</a></div>' : ''}</div>`;
 
 // ---------------- views ----------------
 function viewHome() {
   view.innerHTML = `<div class="wrap">
-    <section class="hero"><h1>Find anything <em>near you</em></h1><p class="muted" style="margin:6px 0 0">Electricians, plumbers, hotels, car washes, clinics and more.</p>
+    <section class="hero"><h1>Find anything <em>near you</em></h1><p class="muted" style="margin:6px 0 0">Electricians, plumbers, hotels, car washes, clinics and more${R.cc ? ` in ${esc(R.name)} ${R.flag}` : ', anywhere in the world'}.</p>
       <div class="search"><svg viewBox="0 0 24 24"><path d="M10 2a8 8 0 0 1 6.3 12.9l5.4 5.4-1.4 1.4-5.4-5.4A8 8 0 1 1 10 2zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12z" fill="currentColor"/></svg>
-        <input class="inp" id="q" type="search" placeholder="Search electrician, hotel, car wash…" autocomplete="off" enterkeyhint="search" aria-label="Search">
+        <input class="inp" id="q" type="search" placeholder="Search ${esc(catName('electrician').toLowerCase())}, ${esc(catName('hotel').toLowerCase())}, ${esc(catName('car-wash').toLowerCase())}…" autocomplete="off" enterkeyhint="search" aria-label="Search">
         <div class="suggest" id="sug" hidden></div></div></section>
     <div class="section"><h2>Popular</h2><button data-allcats>All categories</button></div>
-    <div class="cats">${POPULAR.map((id) => { const c = CAT[id]; return `<a class="cat" href="#/c/${id}"><span class="ic">${c.icon}</span>${esc(c.name)}</a>`; }).join('')}</div>
+    <div class="cats">${R.popular.map((id) => { const c = CAT[id]; return `<a class="cat" href="#/c/${id}"><span class="ic">${c.icon}</span>${esc(catName(id))}</a>`; }).join('')}</div>
     <a class="cta" href="#/add"><span class="big">🏪</span><span style="flex:1"><b>Own a shop or offer a service?</b><small>List it free with your exact location. Customers nearby will find you.</small></span><span class="btn sm">List free</span></a>
     <div class="section"><h2>Near you</h2><a href="#/map">View map</a></div>
     <div class="list grid2" id="near">${skeleton()}</div>
@@ -182,13 +229,14 @@ function viewHome() {
   $('[data-allcats]').onclick = () => allCatsSheet();
   bindSave(view);
   const near = $('#near');
+  if (!hasLoc()) { near.innerHTML = needLocHtml(); return; }
   fetchNearby({ radius: 10 }).then((list) => {
     near.innerHTML = list.length ? list.slice(0, 40).map(cardHtml).join('') : emptyHtml('Nothing listed here yet', '<p>Be the first: add your shop or service, or try another area.</p>');
   }).catch((e) => { near.innerHTML = `<div class="empty"><span class="big">📶</span><b>Couldn't load nearby places</b><p>${esc(e.message)}</p><button class="btn" onclick="location.reload()">Try again</button></div>`; });
 }
 
 function allCatsSheet() {
-  sheet(`<h2>All categories</h2>${GROUPS.map((g) => `<div class="grp">${g.icon} ${g.name}</div><div class="cats">${CATEGORIES.filter((c) => c.group === g.id).map((c) => `<a class="cat" href="#/c/${c.id}" data-a="go"><span class="ic">${c.icon}</span>${esc(c.name)}</a>`).join('')}</div>`).join('')}`, {
+  sheet(`<h2>All categories</h2>${GROUPS.map((g) => `<div class="grp">${g.icon} ${g.name}</div><div class="cats">${CATEGORIES.filter((c) => c.group === g.id).map((c) => `<a class="cat" href="#/c/${c.id}" data-a="go"><span class="ic">${c.icon}</span>${esc(catName(c.id))}</a>`).join('')}</div>`).join('')}`, {
     onAction: (a) => { if (a === 'go') { sheetGuard = false; closeSheet(true); } },
   });
 }
@@ -200,8 +248,8 @@ function bindSearch(input, box) {
     if (!v) {
       html = recent.list.length ? recent.list.map((r) => `<button data-q="${esc(r)}"><span class="ic">🕘</span><span><b>${esc(r)}</b></span></button>`).join('') : '';
     } else {
-      const cats = matchCategories(v).slice(0, 6);
-      html = cats.map((c) => `<button data-cat="${c.id}"><span class="ic">${c.icon}</span><span><b>${esc(c.name)}</b><small>Category · near you</small></span></button>`).join('');
+      const cats = findCats(v).slice(0, 6);
+      html = cats.map((c) => `<button data-cat="${c.id}"><span class="ic">${c.icon}</span><span><b>${esc(catName(c.id))}</b><small>Category · near you</small></span></button>`).join('');
       html += `<button data-q="${esc(v)}"><span class="ic">${ICON.search}</span><span><b>Search “${esc(v)}”</b><small>Names, services and areas</small></span></button>`;
     }
     box.innerHTML = html; box.hidden = !html;
@@ -210,7 +258,7 @@ function bindSearch(input, box) {
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && input.value.trim()) { const v = input.value.trim(); addRecent(v); location.hash = '#/s/' + encodeURIComponent(v); } if (e.key === 'Escape') box.hidden = true; });
   box.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.cat) { addRecent(CAT[b.dataset.cat].name); location.hash = '#/c/' + b.dataset.cat; }
+    if (b.dataset.cat) { addRecent(catName(b.dataset.cat)); location.hash = '#/c/' + b.dataset.cat; }
     else { addRecent(b.dataset.q); location.hash = '#/s/' + encodeURIComponent(b.dataset.q); }
   });
   const off = (e) => { if (!box.contains(e.target) && e.target !== input) box.hidden = true; };
@@ -221,17 +269,18 @@ function bindSearch(input, box) {
 function viewResults({ cat = null, q = '' }) {
   const c = cat ? CAT[cat] : null;
   if (cat && !c) { location.hash = '#/'; return; }
-  const st = { radius: c?.mobile ? 15 : 5, open: false, rated: false, kind: 'all', map: matchMedia('(min-width: 900px)').matches };
-  const qCats = q ? matchCategories(q).slice(0, 8) : [];
+  const steps = radiusSteps();
+  const st = { radius: steps[c?.mobile ? 3 : 2][0], open: false, rated: false, kind: 'all', map: matchMedia('(min-width: 900px)').matches };
+  const qCats = q ? findCats(q).slice(0, 8) : [];
   view.innerHTML = `<div class="wrap">
-    <div class="pagehead"><a class="back" href="#/" aria-label="Back">${ICON.back}</a><h1>${c ? `${c.icon} ${esc(c.name)}` : `“${esc(q)}”`}</h1></div>
-    ${qCats.length ? `<div class="chips">${qCats.map((x) => `<a class="chip" href="#/c/${x.id}">${x.icon} ${esc(x.name)}</a>`).join('')}</div>` : ''}
+    <div class="pagehead"><a class="back" href="#/" aria-label="Back">${ICON.back}</a><h1>${c ? `${c.icon} ${esc(catName(cat))}` : `“${esc(q)}”`}</h1></div>
+    ${qCats.length ? `<div class="chips">${qCats.map((x) => `<a class="chip" href="#/c/${x.id}">${x.icon} ${esc(catName(x.id))}</a>`).join('')}</div>` : ''}
     <div class="chips" id="filters"></div>
     <div class="split" id="split"><div class="list" id="res">${skeleton()}</div><div class="mapbox" id="rmap" hidden></div></div></div>`;
   bindSave(view);
   let all = []; let rmap = null;
   const draw = () => {
-    $('#filters').innerHTML = [[1, '1 km'], [3, '3 km'], [5, '5 km'], [10, '10 km'], [25, '25 km']].map(([r, l]) => `<button class="chip ${st.radius === r ? 'on' : ''}" data-r="${r}">${l}</button>`).join('')
+    $('#filters').innerHTML = steps.map(([r, l]) => `<button class="chip ${st.radius === r ? 'on' : ''}" data-r="${r}">${l}</button>`).join('')
       + `<button class="chip ${st.open ? 'on' : ''}" data-f="open">Open now</button><button class="chip ${st.rated ? 'on' : ''}" data-f="rated">★ Top rated</button>`
       + (c?.mobile ? `<button class="chip ${st.kind === 'worker' ? 'on' : ''}" data-f="worker">Comes to you</button>` : '')
       + `<button class="chip ${st.map ? 'on' : ''}" data-f="map">🗺️ Map</button>`;
@@ -239,11 +288,11 @@ function viewResults({ cat = null, q = '' }) {
     if (st.open) list = list.filter((x) => statusOf(x).open === true);
     if (st.kind === 'worker') list = list.filter((x) => x.kind === 'worker');
     if (st.rated) list = list.filter((x) => x.rating).sort((a, b) => b.rating - a.rating || b.reviews - a.reviews);
-    $('#res').innerHTML = list.length ? list.map(cardHtml).join('') : emptyHtml(c ? `No ${c.name.toLowerCase()} found within ${st.radius} km` : 'No results', `<p>${st.radius < 25 ? 'Try a bigger distance, or ' : ''}try a nearby area. If you offer this service, list it free.</p>`);
+    $('#res').innerHTML = list.length ? list.map(cardHtml).join('') : emptyHtml(c ? `No ${esc(catName(cat).toLowerCase())} found within ${rangeText(st.radius)}` : 'No results', `<p>${st.radius < steps[steps.length - 1][0] ? 'Try a bigger distance, or ' : ''}try a nearby area. If you offer this service, list it free.</p>`);
     $('#split').classList.toggle('withmap', st.map); $('#rmap').hidden = !st.map;
     if (st.map) {
-      if (!rmap) { rmap = resultsMap($('#rmap'), here(), list, (it) => { location.hash = it.source === 'qareeb' ? `#/p/${it.id}` : `#/o/${encodeURIComponent(it.id)}`; }); cleanup.push(() => dispose(rmap.map)); }
-      else { rmap.setItems(list); setTimeout(() => { if (!rmap.map._qrGone) rmap.map.invalidateSize(); }, 50); }
+      if (!rmap) { rmap = resultsMap($('#rmap'), here(), list, (it) => { location.hash = it.source === 'findhelp' ? `#/p/${it.id}` : `#/o/${encodeURIComponent(it.id)}`; }); cleanup.push(() => dispose(rmap.map)); }
+      else { rmap.setItems(list); setTimeout(() => { if (!rmap.map._fhGone) rmap.map.invalidateSize(); }, 50); }
     }
   };
   $('#filters').addEventListener('click', (e) => {
@@ -253,11 +302,12 @@ function viewResults({ cat = null, q = '' }) {
     draw();
   });
   const load = async () => {
+    if (!hasLoc()) { $('#res').innerHTML = needLocHtml(); return; }
     $('#res').innerHTML = skeleton();
     try {
       if (cat) all = await fetchNearby({ cat, radius: Math.max(st.radius, 10) });
       else {
-        const parts = await Promise.all([fetchNearby({ q, radius: 25, osm: false }), ...qCats.slice(0, 2).map((x) => fetchNearby({ cat: x.id, radius: 10 }))]);
+        const parts = await Promise.all([fetchNearby({ q, radius: 40, osm: false }), ...qCats.slice(0, 2).map((x) => fetchNearby({ cat: x.id, radius: 10 }))]);
         const seen = new Set(); all = parts.flat().filter((x) => !seen.has(x.id) && seen.add(x.id)).sort((a, b) => a.distance - b.distance);
       }
       draw();
@@ -267,10 +317,11 @@ function viewResults({ cat = null, q = '' }) {
 }
 
 function viewMap() {
+  if (!hasLoc()) { view.innerHTML = `<div class="wrap">${needLocHtml()}</div>`; return; }
   const st = { cat: null, at: here() };
   view.innerHTML = `<div class="fullmap" id="fmap"></div><div class="fullmap" style="pointer-events:none;z-index:6"><div class="mapbar" id="mbar" style="pointer-events:auto"></div>
     <button class="btn sm primary areabtn" id="area" hidden style="pointer-events:auto">Search this area</button><div class="mapcard" id="mcard" style="pointer-events:auto"></div></div>`;
-  $('#mbar').innerHTML = `<button class="chip on" data-cat="">All nearby</button>` + POPULAR.concat(['hospital', 'fuel', 'bank', 'hotel']).filter((v, i, a) => a.indexOf(v) === i).map((id) => `<button class="chip" data-cat="${id}">${CAT[id].icon} ${esc(CAT[id].name)}</button>`).join('');
+  $('#mbar').innerHTML = `<button class="chip on" data-cat="">All nearby</button>` + R.popular.concat(['hospital', 'fuel', 'bank', 'hotel']).filter((v, i, a) => a.indexOf(v) === i).map((id) => `<button class="chip" data-cat="${id}">${CAT[id].icon} ${esc(catName(id))}</button>`).join('');
   const rm = resultsMap($('#fmap'), st.at, [], (it) => { $('#mcard').innerHTML = cardHtml(it); });
   cleanup.push(() => dispose(rm.map));
   bindSave(view);
@@ -307,17 +358,19 @@ async function viewDetail(id) {
 
 function renderDetail(it, reviews = []) {
   const c = CAT[it.category] || { icon: '📍', name: 'Place' };
-  const own = it.source === 'qareeb'; const st = statusOf(it);
-  const todayKey = DAYS[(new Date().getDay() + 6) % 7];
-  const hoursHtml = own && it.hours ? (it.hours.always ? '<p class="open">Open 24 hours, 7 days</p>' : `<table class="hours">${DAYS.map((d) => `<tr class="${d === todayKey ? 'today' : ''}"><td>${DAYNAME[d]}</td><td>${(it.hours[d] || []).length ? it.hours[d].map(([o, cl]) => `${fmt12(o)} – ${fmt12(cl)}`).join(', ') : 'Closed'}</td></tr>`).join('')}</table>`) : it.hoursText ? `<p>${esc(it.hoursText)}</p>` : '<p class="muted">Hours not listed. Call before you go.</p>';
+  const own = it.source === 'findhelp'; const st = statusOf(it);
+  const todayKey = todayIn(it.tz);
+  const tzNote = own && it.tz && it.tz !== deviceTz && it.hours && !it.hours.always ? `<p class="muted" style="font-size:12.5px;margin:8px 0 0">Times are local to this business (${esc(it.tz.replace(/_/g, ' '))}).</p>` : '';
+  const hoursHtml = own && it.hours ? (it.hours.always ? '<p class="open">Open 24 hours, 7 days</p>' : `<table class="hours">${weekOrder().map((d) => `<tr class="${d === todayKey ? 'today' : ''}"><td>${DAYNAME[d]}</td><td>${(it.hours[d] || []).length ? it.hours[d].map(([o, cl]) => `${tfmt(o)} – ${tfmt(cl)}`).join(', ') : 'Closed'}</td></tr>`).join('')}</table>${tzNote}`) : it.hoursText ? `<p>${esc(it.hoursText)}</p>` : '<p class="muted">Hours not listed. Call before you go.</p>';
+  const cname = catName(it.category) || c.name; const price = priceLabels()[it.price_level];
   view.innerHTML = `<div class="wrap" style="max-width:760px">
     <div class="pagehead"><button class="back" data-back aria-label="Back">${ICON.back}</button><h1>${esc(it.name)}</h1>
       <button class="back ${isSaved(it.id) ? 'on' : ''}" data-save="${esc(it.id)}" aria-label="Save" style="color:${isSaved(it.id) ? 'var(--brand)' : 'inherit'}">${isSaved(it.id) ? ICON.saved : ICON.save}</button></div>
     ${it.photos?.length ? `<div class="gallery">${it.photos.map((p) => `<img src="${esc(photoUrl(p))}" alt="${esc(it.name)}" loading="lazy">`).join('')}</div>` : `<div class="dhero">${c.icon}</div>`}
     <div class="dhead"><h1>${esc(it.name)}</h1>
-      <div class="meta"><b style="color:var(--ink2)">${c.icon} ${esc(c.name)}</b>${it.distance != null ? `<span>${kmText(it.distance)} away</span>` : ''}${starText(it.rating, it.reviews)}${PRICE[it.price_level] ? `<span>${PRICE[it.price_level]}</span>` : ''}</div>
+      <div class="meta"><b style="color:var(--ink2)">${c.icon} ${esc(cname)}</b>${it.distance != null ? `<span>${distText(it.distance)} away</span>` : ''}${starText(it.rating, it.reviews)}${price ? `<span>${esc(price)}</span>` : ''}</div>
       <div class="meta">${st.open === true ? `<span class="open">● ${esc(st.label)}</span>` : st.open === false ? `<span class="closed">● ${esc(st.label)}</span>` : ''}
-        ${own ? (it.kind === 'worker' ? `<span class="badge go">🛵 Comes to you within ${Math.round(it.service_km || 10)} km</span>` : '<span class="badge own">✓ Listed by owner</span>') : '<span class="badge osm">From OpenStreetMap</span>'}</div></div>
+        ${own ? (it.kind === 'worker' ? `<span class="badge go">🛵 Comes to you within ${rangeText(it.service_km || 10)}</span>` : '<span class="badge own">✓ Listed by owner</span>') : '<span class="badge osm">From OpenStreetMap</span>'}</div></div>
     <div class="dacts">
       <a class="${it.phone ? '' : 'off'}" href="${it.phone ? telHref(it.phone) : '#'}"><span class="ico">📞</span>Call</a>
       <a class="wa ${it.whatsapp ? '' : 'off'}" href="${it.whatsapp ? waHref(it.whatsapp, it.name) : '#'}" target="_blank" rel="noopener"><span class="ico">💬</span>WhatsApp</a>
@@ -327,8 +380,9 @@ function renderDetail(it, reviews = []) {
     ${it.description ? `<div class="box"><h2>About</h2><p style="margin:0;white-space:pre-line">${esc(it.description)}</p></div>` : ''}
     <div class="box"><h2>Details</h2>
       ${it.address ? `<div class="info"><span class="k">📍</span><span>${esc(it.address)}${it.city ? ', ' + esc(it.city) : ''}</span></div>` : ''}
-      ${it.phone ? `<div class="info"><span class="k">📞</span><a href="${telHref(it.phone)}">${esc(it.phone)}</a></div>` : ''}
-      ${it.whatsapp && it.whatsapp !== it.phone ? `<div class="info"><span class="k">💬</span><a href="${waHref(it.whatsapp, it.name)}" target="_blank" rel="noopener">${esc(it.whatsapp)}</a></div>` : ''}
+      ${it.phone ? `<div class="info"><span class="k">📞</span><a href="${telHref(it.phone)}">${esc(formatPhone(it.phone))}</a></div>` : ''}
+      ${it.whatsapp && it.whatsapp !== it.phone ? `<div class="info"><span class="k">💬</span><a href="${waHref(it.whatsapp, it.name)}" target="_blank" rel="noopener">${esc(formatPhone(it.whatsapp))}</a></div>` : ''}
+      ${own && it.country && isCountry(it.country) ? `<div class="info"><span class="k">${countryProfile(it.country).flag}</span><span>${esc(countryName(it.country))}</span></div>` : ''}
       ${it.website ? `<div class="info"><span class="k">🌐</span><a href="${esc(it.website)}" target="_blank" rel="noopener nofollow">${esc(it.website.replace(/^https?:\/\//, ''))}</a></div>` : ''}
       <div class="minimap" id="mini"></div></div>
     <div class="box"><h2>Opening hours</h2>${hoursHtml}</div>
@@ -341,8 +395,8 @@ function renderDetail(it, reviews = []) {
   bindSave(view);
   const mm = miniMap($('#mini'), it); cleanup.push(() => dispose(mm));
   $('[data-share]').onclick = async () => {
-    const url = `${(window.QR_PUBLIC_URL || location.origin + location.pathname).replace(/\/$/, '')}/#/${own ? 'p/' + it.id : 'o/' + encodeURIComponent(it.id)}`;
-    const text = `${it.name} (${c.name}) on Qareeb${it.phone ? ' · ' + it.phone : ''}`;
+    const url = `${(window.FH_PUBLIC_URL || location.origin + location.pathname).replace(/\/$/, '')}/#/${own ? 'p/' + it.id : 'o/' + encodeURIComponent(it.id)}`;
+    const text = `${it.name} (${cname}) on Find Help${it.phone ? ' · ' + formatPhone(it.phone) : ''}`;
     if (navigator.share) { try { await navigator.share({ title: it.name, text, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
     try { await navigator.clipboard.writeText(`${text}\n${url}`); toast('Link copied', 'ok'); } catch (e) { toast(url); }
   };
@@ -397,7 +451,7 @@ function authForm(mode, title, done) {
         ${mode === 'register' ? '<div class="field"><label for="a-n">Your name</label><input class="inp" id="a-n" autocomplete="name" required maxlength="40"></div>' : ''}
         <div class="field"><label for="a-e">Email</label><input class="inp" id="a-e" type="email" autocomplete="email" inputmode="email" required></div>
         <div class="field"><label for="a-p">Password</label><input class="inp" id="a-p" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" minlength="8" required>${mode === 'register' ? '<small>At least 8 characters.</small>' : ''}</div>
-        ${mode === 'register' ? '<div class="field"><label for="a-ph">Phone (optional)</label><input class="inp" id="a-ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="0300 1234567"></div>' : ''}
+        ${mode === 'register' ? '<div class="field"><label for="a-ph">Phone (optional)</label><input class="inp" id="a-ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="${esc(phoneHint())}"></div>' : ''}
         <p class="err" id="a-err" hidden></p>
         <button class="btn primary wide" type="submit">${mode === 'login' ? 'Sign in' : 'Create account'}</button>
         ${mode === 'register' ? '<p class="muted" style="font-size:12px;margin-top:10px">By continuing you agree to the <a href="#/terms" style="color:var(--brand)">terms</a> and <a href="#/privacy" style="color:var(--brand)">privacy policy</a>.</p>' : ''}
@@ -409,9 +463,9 @@ function authForm(mode, title, done) {
         const btn = $('button[type=submit]', root); const err = $('#a-err', root); err.hidden = true; btn.disabled = true;
         try {
           const body = { email: $('#a-e', root).value, password: $('#a-p', root).value };
-          if (mode === 'register') { body.name = $('#a-n', root).value; body.phone = $('#a-ph', root).value; }
+          if (mode === 'register') { body.name = $('#a-n', root).value; body.phone = $('#a-ph', root).value; body.country = R.cc; }
           const r = await api(mode === 'login' ? '/api/auth/login' : '/api/auth/register', { method: 'POST', body });
-          setSession(r.token, r.user); toast(mode === 'login' ? `Welcome back, ${r.user.name}` : `Welcome to Qareeb, ${r.user.name}!`, 'ok');
+          setSession(r.token, r.user); toast(mode === 'login' ? `Welcome back, ${r.user.name}` : `Welcome to Find Help, ${r.user.name}!`, 'ok');
           done();
         } catch (ex) { btn.disabled = false; err.hidden = false; err.textContent = ex.message; }
       };
@@ -432,6 +486,12 @@ function authPage(title, done, mode = 'login') {
 }
 
 // ---------------- add / edit listing ----------------
+function tzOptions(sel) {
+  let zones = []; try { zones = Intl.supportedValuesOf('timeZone'); } catch (e) { /* older browsers */ }
+  if (sel && !zones.includes(sel)) zones = [sel, ...zones];
+  if (!zones.length) zones = [sel || 'UTC'];
+  return zones.map((z) => `<option value="${esc(z)}" ${z === sel ? 'selected' : ''}>${esc(z.replace(/_/g, ' '))}</option>`).join('');
+}
 const EMPTY_HOURS = () => Object.fromEntries(DAYS.map((d) => [d, d === 'sun' ? [] : [['09:00', '21:00']]]));
 async function viewAdd(editId, claimId) {
   if (!signedIn()) { authPage('Sign in to list your business', () => render(), 'register'); return; }
@@ -441,10 +501,10 @@ async function viewAdd(editId, claimId) {
     try {
       const { business: b } = await api('/api/businesses/' + editId);
       if (!b.mine) { toast('Only the owner can edit this listing', 'bad'); location.hash = '#/p/' + editId; return; }
-      W = { step: 1, editId, kind: b.kind, category: b.category, name: b.name, description: b.description, phone: b.phone, whatsapp: b.whatsapp || '', sameWa: b.whatsapp === b.phone, website: b.website || '', price_level: b.price_level, lat: b.lat, lng: b.lng, address: b.address, city: b.city, service_km: b.service_km || 10, hoursMode: !b.hours ? 'none' : b.hours.always ? 'always' : 'custom', hours: b.hours && !b.hours.always ? b.hours : EMPTY_HOURS(), photos: b.photos || [], status: b.status };
+      W = { step: 1, editId, kind: b.kind, category: b.category, name: b.name, description: b.description, phone: b.phone, whatsapp: b.whatsapp || '', sameWa: b.whatsapp === b.phone, website: b.website || '', price_level: b.price_level, lat: b.lat, lng: b.lng, address: b.address, city: b.city, service_km: b.service_km || 10, hoursMode: !b.hours ? 'none' : b.hours.always ? 'always' : 'custom', hours: b.hours && !b.hours.always ? b.hours : EMPTY_HOURS(), photos: b.photos || [], status: b.status, country: b.country || R.cc, tz: b.tz || deviceTz };
     } catch (e) { view.innerHTML = `<div class="wrap"><div class="empty"><b>${esc(e.message)}</b></div></div>`; return; }
   } else {
-    W = draft.get() || { step: 1, kind: null, category: null, name: '', description: '', phone: session.user?.phone || '', whatsapp: '', sameWa: true, website: '', price_level: 0, lat: null, lng: null, address: '', city: '', service_km: 10, hoursMode: 'custom', hours: EMPTY_HOURS(), photos: [] };
+    W = draft.get() || { step: 1, kind: null, category: null, name: '', description: '', phone: session.user?.phone || '', whatsapp: '', sameWa: true, website: '', price_level: 0, lat: null, lng: null, address: '', city: '', service_km: 10, hoursMode: 'custom', hours: EMPTY_HOURS(), photos: [], country: R.cc, tz: deviceTz };
     if (claimId) {
       const p = items.get(claimId) || saved.list.find((x) => x.id === claimId);
       if (p) Object.assign(W, { step: 1, kind: CAT[p.category]?.mobile ? 'worker' : 'shop', category: p.category, name: p.name, phone: p.phone || W.phone, lat: p.lat, lng: p.lng, address: p.address || '', website: p.website || '' });
@@ -469,11 +529,11 @@ async function viewAdd(editId, claimId) {
     } else if (W.step === 2) {
       body = `<h1>Business details</h1><p>This is what customers will see.</p>
         <div class="field"><label for="w-name">${W.kind === 'worker' ? 'Your name or business name' : 'Business name'}</label><input class="inp" id="w-name" maxlength="60" value="${esc(W.name)}" placeholder="${W.kind === 'worker' ? 'e.g. Ali Electric Works' : 'e.g. Sparkle Car Wash'}"></div>
-        <div class="field"><label for="w-phone">Phone number</label><input class="inp" id="w-phone" type="tel" inputmode="tel" value="${esc(W.phone)}" placeholder="0300 1234567"></div>
+        <div class="field"><label for="w-phone">Phone number</label><input class="inp" id="w-phone" type="tel" inputmode="tel" value="${esc(W.phone)}" placeholder="${esc(phoneHint(W.country))}"><small>${W.country ? `${countryProfile(W.country).flag} Local ${esc(countryName(W.country))} numbers work. For other countries start with + and the country code.` : 'Start with + and the country code, e.g. +44 7400 123456.'}</small></div>
         <div class="field"><div class="row" style="justify-content:space-between"><label style="margin:0;font-weight:700;font-size:13px;color:var(--ink2)">WhatsApp is the same number</label><button class="switch ${W.sameWa ? 'on' : ''}" id="w-same" role="switch" aria-checked="${W.sameWa}" aria-label="WhatsApp is the same number" style="flex:none"></button></div>
-          <input class="inp" id="w-wa" type="tel" inputmode="tel" value="${esc(W.whatsapp)}" placeholder="WhatsApp number" style="margin-top:8px" ${W.sameWa ? 'hidden' : ''}></div>
+          <input class="inp" id="w-wa" type="tel" inputmode="tel" value="${esc(W.whatsapp)}" placeholder="WhatsApp number, e.g. ${esc(phoneHint(W.country))}" style="margin-top:8px" ${W.sameWa ? 'hidden' : ''}></div>
         <div class="field"><label for="w-desc">What do you offer? <span class="muted">(optional)</span></label><textarea class="inp" id="w-desc" maxlength="600" placeholder="Services, specialities, brands, experience…">${esc(W.description)}</textarea></div>
-        <div class="field"><label>Price range <span class="muted">(optional)</span></label><div class="chips">${['Not set', '₨ Budget', '₨₨ Moderate', '₨₨₨ Premium'].map((l, i) => `<button class="chip ${W.price_level === i ? 'on' : ''}" data-price="${i}">${l}</button>`).join('')}</div></div>
+        <div class="field"><label>Price range <span class="muted">(optional)</span></label><div class="chips">${['Not set', ...priceLabels().slice(1)].map((l, i) => `<button class="chip ${W.price_level === i ? 'on' : ''}" data-price="${i}">${l}</button>`).join('')}</div></div>
         <div class="field"><label for="w-web">Website or Facebook page <span class="muted">(optional)</span></label><input class="inp" id="w-web" type="url" inputmode="url" value="${esc(W.website)}" placeholder="https://"></div>`;
     } else if (W.step === 3) {
       body = `<h1>${W.kind === 'worker' ? 'Where are you based?' : 'Where is your business?'}</h1><p>Move the map so the pin sits exactly on ${W.kind === 'worker' ? 'your base (home or shop)' : 'your shop'}.</p>
@@ -481,13 +541,14 @@ async function viewAdd(editId, claimId) {
         <div class="pinwrap"><div id="w-map" style="position:absolute;inset:0"></div><div class="center-dot"></div><div class="center-pin">${ICON.pin}</div><button class="btn sm locate" data-w="gps">${ICON.gps} My location</button><div class="pinhint">Drag the map to move the pin</div></div>
         <div class="addrline">📍 <span id="w-addrl">${esc(W.address || 'Finding address…')}</span></div>
         <div class="field"><label for="w-addr">Address shown to customers</label><input class="inp" id="w-addr" maxlength="160" value="${esc(W.address)}" placeholder="Shop #, street, area"></div>
-        ${W.kind === 'worker' ? `<div class="field"><label for="w-km">How far will you travel? <b id="w-kmv">${W.service_km} km</b></label><input type="range" id="w-km" min="1" max="50" value="${W.service_km}" style="width:100%"><small>Customers within this distance will see you.</small></div>` : ''}`;
+        ${W.kind === 'worker' ? `<div class="field"><label for="w-km">How far will you travel? <b id="w-kmv">${rangeText(W.service_km)}</b></label><input type="range" id="w-km" min="1" max="50" value="${W.service_km}" style="width:100%"><small>Customers within this distance will see you.</small></div>` : ''}`;
     } else if (W.step === 4) {
       body = `<h1>Opening hours</h1><p>Customers see if you're open right now.</p>
         <div class="chips"><button class="chip ${W.hoursMode === 'custom' ? 'on' : ''}" data-hm="custom">Set hours</button><button class="chip ${W.hoursMode === 'always' ? 'on' : ''}" data-hm="always">Open 24/7</button><button class="chip ${W.hoursMode === 'none' ? 'on' : ''}" data-hm="none">Don't show hours</button></div>
-        ${W.hoursMode === 'custom' ? `<div class="box">${DAYS.map((d) => { const r = W.hours[d] || []; const on = r.length > 0; return `<div class="dayrow"><b>${DAYNAME[d].slice(0, 3)}</b><button class="switch ${on ? 'on' : ''}" data-day="${d}" role="switch" aria-checked="${on}" aria-label="${DAYNAME[d]} open"></button>
+        ${W.hoursMode === 'custom' ? `<div class="box">${weekOrder().map((d) => { const r = W.hours[d] || []; const on = r.length > 0; return `<div class="dayrow"><b>${DAYNAME[d].slice(0, 3)}</b><button class="switch ${on ? 'on' : ''}" data-day="${d}" role="switch" aria-checked="${on}" aria-label="${DAYNAME[d]} open"></button>
           <div class="t">${on ? `<input class="inp" type="time" data-o="${d}" value="${r[0][0]}" aria-label="${DAYNAME[d]} opens"><span>–</span><input class="inp" type="time" data-c="${d}" value="${r[0][1]}" aria-label="${DAYNAME[d]} closes">` : '<span class="muted">Closed</span>'}</div></div>`; }).join('')}
-          <button class="btn sm" data-w="copy" style="margin-top:10px">Copy Monday's hours to all open days</button></div>` : ''}`;
+          <button class="btn sm" data-w="copy" style="margin-top:10px">Copy ${DAYNAME[weekOrder()[0]]}'s hours to all open days</button></div>` : ''}
+        ${W.hoursMode === 'custom' ? `<div class="field" style="margin-top:14px"><label for="w-tz">Time zone of your business</label><select class="inp" id="w-tz">${tzOptions(W.tz)}</select><small>Customers anywhere see if you're open in your local time.</small></div>` : ''}`;
     } else if (W.step === 5) {
       body = `<h1>Photos</h1><p>Listings with photos get far more calls. Add up to 6: your shop front, work you've done, your team.</p>
         <div class="photos" id="w-ph">${W.photos.map((p, i) => `<div class="p"><img src="${esc(photoUrl(p))}" alt=""><button data-del="${i}" aria-label="Remove photo">✕</button></div>`).join('')}
@@ -496,8 +557,8 @@ async function viewAdd(editId, claimId) {
     } else {
       const c = CAT[W.category];
       body = `<h1>Check and ${W.editId ? 'save' : 'publish'}</h1><p>Make sure everything is right.</p>
-        <div class="card"><div class="ph">${W.photos[0] ? `<img src="${esc(photoUrl(W.photos[0]))}" alt="">` : c.icon}</div><div class="bd"><h3>${esc(W.name)}</h3><div class="meta"><b>${esc(c.name)}</b><span>${W.kind === 'worker' ? `Comes to you · ${W.service_km} km` : 'Shop / place'}</span></div><div class="meta"><span>📞 ${esc(normalizePhone(W.phone) || W.phone)}</span></div></div></div>
-        <div class="box review-sum"><div class="info"><span class="k">📍</span><span>${esc(W.address || 'Pin on map')}</span></div><div class="info"><span class="k">🕘</span><span>${W.hoursMode === 'always' ? 'Open 24/7' : W.hoursMode === 'none' ? 'Hours not shown' : 'Custom hours'}</span></div><div class="info"><span class="k">🖼️</span><span>${W.photos.length} photo${W.photos.length === 1 ? '' : 's'}</span></div></div>
+        <div class="card"><div class="ph">${W.photos[0] ? `<img src="${esc(photoUrl(W.photos[0]))}" alt="">` : c.icon}</div><div class="bd"><h3>${esc(W.name)}</h3><div class="meta"><b>${esc(catName(W.category))}</b><span>${W.kind === 'worker' ? `Comes to you · ${rangeText(W.service_km)}` : 'Shop / place'}</span></div><div class="meta"><span>📞 ${esc(formatPhone(normalizePhone(W.phone, W.country) || W.phone))}</span></div></div></div>
+        <div class="box review-sum"><div class="info"><span class="k">📍</span><span>${esc(W.address || 'Pin on map')}</span></div><div class="info"><span class="k">🕘</span><span>${W.hoursMode === 'always' ? 'Open 24/7' : W.hoursMode === 'none' ? 'Hours not shown' : `Custom hours${W.tz ? ` · ${esc(W.tz.replace(/_/g, ' '))}` : ''}`}</span></div>${W.country ? `<div class="info"><span class="k">${countryProfile(W.country).flag}</span><span>${esc(countryName(W.country))}</span></div>` : ''}<div class="info"><span class="k">🖼️</span><span>${W.photos.length} photo${W.photos.length === 1 ? '' : 's'}</span></div></div>
         ${W.editId ? `<div class="field"><div class="row" style="justify-content:space-between"><span><b>Show in search</b><br><small class="muted">Pause to hide your listing for a while.</small></span><button class="switch ${W.status !== 'paused' ? 'on' : ''}" id="w-live" role="switch" style="flex:none" aria-label="Show in search"></button></div></div>` : ''}
         <p class="muted" style="font-size:13px">By publishing you confirm the details are true and you're allowed to list this business.</p>`;
     }
@@ -509,8 +570,8 @@ async function viewAdd(editId, claimId) {
     const s = ($('#w-cs')?.value || '').trim().toLowerCase();
     let list = CATEGORIES;
     if (W.kind === 'worker') list = [...list.filter((c) => c.mobile), ...list.filter((c) => !c.mobile)];
-    if (s) list = matchCategories(s);
-    $('#w-cats').innerHTML = list.map((c) => `<button data-cat="${c.id}" class="${W.category === c.id ? 'on' : ''}"><span class="ic">${c.icon}</span>${esc(c.name)}</button>`).join('') || '<p class="muted">No category matches. Try another word.</p>';
+    if (s) list = findCats(s);
+    $('#w-cats').innerHTML = list.map((c) => `<button data-cat="${c.id}" class="${W.category === c.id ? 'on' : ''}"><span class="ic">${c.icon}</span>${esc(catName(c.id))}</button>`).join('') || '<p class="muted">No category matches. Try another word.</p>';
   };
 
   const bindStep = () => {
@@ -526,7 +587,7 @@ async function viewAdd(editId, claimId) {
       if (w === 'exit') { if (W.editId) location.hash = '#/p/' + W.editId; else { location.hash = '#/'; } return; }
       if (w === 'prev') { collect(); W.step--; save(); draw(); window.scrollTo(0, 0); return; }
       if (w === 'gps') { t.innerHTML = '<span class="spin"></span>'; try { const p = await locate(); pin.moveTo(p, 18); } catch (ex) { toast(ex.message, 'bad'); } t.innerHTML = `${ICON.gps} My location`; return; }
-      if (w === 'copy') { collect(); const m = W.hours.mon?.[0] || ['09:00', '21:00']; for (const d of DAYS) if ((W.hours[d] || []).length) W.hours[d] = [[m[0], m[1]]]; save(); draw(); return; }
+      if (w === 'copy') { collect(); const m = W.hours[weekOrder()[0]]?.[0] || ['09:00', '21:00']; for (const d of DAYS) if ((W.hours[d] || []).length) W.hours[d] = [[m[0], m[1]]]; save(); draw(); return; }
       if (w === 'next') {
         collect(); const m = validate(); if (m) { err(m); return; }
         if (W.step < total) { W.step++; save(); draw(); window.scrollTo(0, 0); return; }
@@ -540,27 +601,28 @@ async function viewAdd(editId, claimId) {
     }
     if (W.step === 3) {
       const start = W.lat != null ? { lat: W.lat, lng: W.lng } : here();
+      const unknown = W.lat == null && !hasLoc();
       let revT = null;
-      pin = pinPicker($('#w-map'), { lat: start.lat, lng: start.lng, radiusKm: W.kind === 'worker' ? W.service_km : 0, onMove: (p) => {
+      pin = pinPicker($('#w-map'), { lat: start.lat, lng: start.lng, zoom: unknown ? 3 : 17, radiusKm: W.kind === 'worker' ? W.service_km : 0, onMove: (p) => {
         W.lat = p.lat; W.lng = p.lng; save();
         clearTimeout(revT); $('#w-addrl').textContent = 'Finding address…';
-        revT = setTimeout(async () => { try { const r = await api(`/api/reverse?lat=${p.lat}&lng=${p.lng}`); $('#w-addrl').textContent = r.address || r.label || 'Pin placed'; if (r.city) W.city = r.city; if (!$('#w-addr').value && r.label) { $('#w-addr').value = r.label; W.address = r.label; } save(); } catch (e) { $('#w-addrl').textContent = 'Pin placed'; } }, 600);
+        revT = setTimeout(async () => { try { const r = await api(`/api/reverse?lat=${p.lat}&lng=${p.lng}&lang=${lang}`); $('#w-addrl').textContent = r.address || r.label || 'Pin placed'; if (r.city) W.city = r.city; if (r.country) W.country = r.country; if (!$('#w-addr').value && r.label) { $('#w-addr').value = r.label; W.address = r.label; } save(); } catch (e) { $('#w-addrl').textContent = 'Pin placed'; } }, 600);
       } });
-      W.lat = W.lat ?? start.lat; W.lng = W.lng ?? start.lng;
+      if (!unknown) { W.lat = W.lat ?? start.lat; W.lng = W.lng ?? start.lng; }
       cleanup.push(() => dispose(pin.map));
-      if (W.lat === here().lat && !W.editId && navigator.geolocation && !W.triedGps) { W.triedGps = true; locate(8000).then((p) => pin && pin.moveTo(p, 18)).catch(() => {}); }
-      const km = $('#w-km'); if (km) km.oninput = () => { W.service_km = +km.value; $('#w-kmv').textContent = km.value + ' km'; pin.setRadius(W.service_km); save(); };
+      if ((unknown || W.lat === here().lat) && !W.editId && navigator.geolocation && !W.triedGps) { W.triedGps = true; locate(8000).then((p) => pin && pin.moveTo(p, 18)).catch(() => {}); }
+      const km = $('#w-km'); if (km) km.oninput = () => { W.service_km = +km.value; $('#w-kmv').textContent = rangeText(W.service_km); pin.setRadius(W.service_km); save(); };
       $('#w-addr').addEventListener('input', () => { W.address = $('#w-addr').value; save(); });
       const q = $('#w-addrq'); const box = $('#w-addrs'); let t = null; let res = [];
       q.addEventListener('input', () => {
         clearTimeout(t); const v = q.value.trim(); if (v.length < 3) { box.hidden = true; return; }
         t = setTimeout(async () => {
-          try { res = (await api(`/api/geocode?q=${encodeURIComponent(v)}&lat=${W.lat}&lng=${W.lng}`)).results; box.innerHTML = res.length ? res.map((r, i) => `<button data-g="${i}"><span class="ic">📍</span><span><b>${esc(r.label.split(',').slice(0, 2).join(','))}</b><small>${esc(r.label)}</small></span></button>`).join('') : '<p class="muted" style="padding:8px">Not found. Move the map by hand.</p>'; box.hidden = false; } catch (e) { box.hidden = true; }
+          try { res = (await api(`/api/geocode?q=${encodeURIComponent(v)}${W.lat != null ? `&lat=${W.lat}&lng=${W.lng}` : ''}&lang=${lang}`)).results; box.innerHTML = res.length ? res.map((r, i) => `<button data-g="${i}"><span class="ic">📍</span><span><b>${esc(r.label.split(',').slice(0, 2).join(','))}</b><small>${esc(r.label)}</small></span></button>`).join('') : '<p class="muted" style="padding:8px">Not found. Move the map by hand.</p>'; box.hidden = false; } catch (e) { box.hidden = true; }
         }, 450);
       });
       box.addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (!b) return; const r = res[+b.dataset.g]; pin.moveTo(r, 17); box.hidden = true; q.value = ''; });
     }
-    if (W.step === 4) $$('input[type=time]').forEach((i) => i.addEventListener('change', () => { collect(); save(); }));
+    if (W.step === 4) { $$('input[type=time]').forEach((i) => i.addEventListener('change', () => { collect(); save(); })); const tz = $('#w-tz'); if (tz) tz.onchange = () => { W.tz = tz.value; save(); }; }
     if (W.step === 5) {
       $('#w-file').onchange = async (e) => {
         const files = [...e.target.files].slice(0, 6 - W.photos.length); e.target.value = '';
@@ -591,10 +653,12 @@ async function viewAdd(editId, claimId) {
     if (W.step === 1) { if (!W.kind) return 'Choose a shop or a service.'; if (!W.category) return 'Choose a category.'; }
     if (W.step === 2) {
       if (W.name.trim().length < 2) return 'Enter a name (at least 2 letters).';
-      if (!normalizePhone(W.phone)) return 'Enter a valid phone number, for example 0300 1234567.';
-      if (!W.sameWa && W.whatsapp && !normalizePhone(W.whatsapp)) return 'Enter a valid WhatsApp number or leave it empty.';
+      const ph = normalizePhone(W.phone, W.country); if (!ph) return `Enter a valid phone number, for example ${phoneHint(W.country)}, or start with + and the country code.`;
+      const wa = !W.sameWa && W.whatsapp ? normalizePhone(W.whatsapp, W.country) : ''; if (wa === null) return 'Enter a valid WhatsApp number or leave it empty.';
+      // store numbers in full international form, so they stay right whatever country the pin is in
+      W.phone = ph; if (wa) W.whatsapp = wa;
     }
-    if (W.step === 3 && (W.lat == null || W.lng == null)) return 'Place the pin on the map.';
+    if (W.step === 3 && (W.lat == null || W.lng == null || (pin && pin.map.getZoom() < 12))) return 'Zoom in and place the pin exactly on your location (or tap "My location").';
     if (W.step === 4 && W.hoursMode === 'custom' && !DAYS.some((d) => (W.hours[d] || []).length)) return 'Turn on at least one day, or choose "Open 24/7" or "Don\'t show hours".';
     return '';
   };
@@ -604,6 +668,7 @@ async function viewAdd(editId, claimId) {
       kind: W.kind, category: W.category, name: W.name, description: W.description, phone: W.phone, whatsapp: W.sameWa ? W.phone : (W.whatsapp || null),
       website: W.website || null, price_level: W.price_level, lat: W.lat, lng: W.lng, address: W.address, city: W.city || '', service_km: W.kind === 'worker' ? W.service_km : 0,
       hours: W.hoursMode === 'always' ? { always: true } : W.hoursMode === 'none' ? null : W.hours, photos: W.photos,
+      country: W.country || R.cc || '', tz: W.tz || deviceTz || null,
     };
     if (W.editId) body.status = W.status === 'paused' ? 'paused' : 'active';
     try {
@@ -618,27 +683,28 @@ async function viewAdd(editId, claimId) {
 
 // ---------------- account ----------------
 async function viewMe() {
-  if (!signedIn()) { authPage('Sign in to Qareeb', () => render()); return; }
+  if (!signedIn()) { authPage('Sign in to Find Help', () => render()); return; }
   const u = session.user;
   view.innerHTML = `<div class="wrap" style="max-width:760px">
     <div class="me-head"><span class="avatar">${esc(u.name[0] || '?').toUpperCase()}</span><div style="flex:1;min-width:0"><h1 style="font-size:20px">${esc(u.name)}</h1><small class="muted">${esc(u.email)}</small></div><button class="btn sm" data-edit>Edit</button></div>
     <div class="section"><h2>My listings</h2><a href="#/add">+ Add</a></div>
     <div class="list mine" id="mine">${skeleton(2)}</div>
-    <div class="box menu" style="margin-top:18px"><a href="#/saved">🔖 Saved places</a><a href="#/about">ℹ️ About Qareeb</a><a href="#/privacy">🔒 Privacy policy</a><a href="#/terms">📄 Terms of use</a><button data-out>↩ Sign out</button><button data-del style="color:var(--danger)">🗑 Delete my account</button></div></div>`;
+    <div class="box menu" style="margin-top:18px"><a href="#/saved">🔖 Saved places</a><button data-country>${R.cc ? R.flag : '🌍'} Country & units <small class="muted">${R.cc ? esc(R.name) : 'Not set'} · ${useMiles() ? 'miles' : 'km'}</small></button><a href="#/about">ℹ️ About Find Help</a><a href="#/privacy">🔒 Privacy policy</a><a href="#/terms">📄 Terms of use</a><button data-out>↩ Sign out</button><button data-del style="color:var(--danger)">🗑 Delete my account</button></div></div>`;
+  $('[data-country]').onclick = () => countrySheet();
   $('[data-out]').onclick = async () => { try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { /* signing out locally anyway */ } setSession(null, null); toast('Signed out'); render(); };
   $('[data-del]').onclick = () => sheet(`<h2>Delete your account?</h2><p class="muted">Your account, listings and reviews will be permanently deleted.</p><button class="btn wide" style="color:#fff;background:var(--danger);border:0" data-a="yes">Delete everything</button>`, {
     onAction: async (a) => { if (a !== 'yes') return; try { await api('/api/me', { method: 'DELETE' }); setSession(null, null); closeSheet(); toast('Account deleted'); location.hash = '#/'; } catch (e) { toast(e.message, 'bad'); } },
   });
   $('[data-edit]').onclick = () => {
-    const el = sheet(`<h2>Your profile</h2><div class="field"><label for="p-n">Name</label><input class="inp" id="p-n" value="${esc(u.name)}" maxlength="40"></div><div class="field"><label for="p-p">Phone</label><input class="inp" id="p-p" type="tel" value="${esc(u.phone || '')}"></div><p class="err" id="p-e" hidden></p><button class="btn primary wide" data-a="save">Save</button>`, {
-      onAction: async (a) => { if (a !== 'save') return; try { const r = await api('/api/me', { method: 'PATCH', body: { name: $('#p-n', el).value, phone: $('#p-p', el).value } }); setSession(session.token, r.user); closeSheet(); toast('Saved', 'ok'); viewMe(); } catch (e) { const x = $('#p-e', el); x.hidden = false; x.textContent = e.message; } },
+    const el = sheet(`<h2>Your profile</h2><div class="field"><label for="p-n">Name</label><input class="inp" id="p-n" value="${esc(u.name)}" maxlength="40"></div><div class="field"><label for="p-p">Phone</label><input class="inp" id="p-p" type="tel" value="${esc(u.phone ? formatPhone(u.phone) : '')}" placeholder="${esc(phoneHint())}"></div><p class="err" id="p-e" hidden></p><button class="btn primary wide" data-a="save">Save</button>`, {
+      onAction: async (a) => { if (a !== 'save') return; try { const r = await api('/api/me', { method: 'PATCH', body: { name: $('#p-n', el).value, phone: $('#p-p', el).value, country: R.cc } }); setSession(session.token, r.user); closeSheet(); toast('Saved', 'ok'); viewMe(); } catch (e) { const x = $('#p-e', el); x.hidden = false; x.textContent = e.message; } },
     });
   };
   try {
     const { results } = await api('/api/businesses/mine');
     remember(results);
     $('#mine').innerHTML = results.length ? results.map((b) => `<div class="card"><a class="ph" href="#/p/${b.id}">${b.photos[0] ? `<img src="${esc(photoUrl(b.photos[0]))}" alt="">` : CAT[b.category]?.icon || '📍'}</a>
-      <div class="bd"><a href="#/p/${b.id}"><h3>${esc(b.name)}</h3></a><div class="meta"><b>${esc(CAT[b.category]?.name || '')}</b><span class="${b.status === 'active' ? 'open' : 'closed'}">${b.status === 'active' ? '● Live' : b.status === 'paused' ? '● Paused' : '● Under review'}</span>${starText(b.rating, b.reviews)}</div>
+      <div class="bd"><a href="#/p/${b.id}"><h3>${esc(b.name)}</h3></a><div class="meta"><b>${esc(catName(b.category))}</b><span class="${b.status === 'active' ? 'open' : 'closed'}">${b.status === 'active' ? '● Live' : b.status === 'paused' ? '● Paused' : '● Under review'}</span>${starText(b.rating, b.reviews)}</div>
       <div class="acts"><a href="#/edit/${b.id}">✏️ Edit</a>${b.status !== 'hidden' ? `<a href="#" data-toggle="${b.id}" data-st="${b.status}">${b.status === 'active' ? '⏸ Pause' : '▶ Go live'}</a>` : ''}<a href="#" data-rm="${b.id}" style="background:#fdecec;color:var(--danger)">🗑</a></div></div></div>`).join('')
       : `<div class="empty"><span class="big">🏪</span><b>No listings yet</b><p>Add your shop or service so people nearby can find you.</p><a class="btn primary" href="#/add">+ List your business</a></div>`;
     $('#mine').onclick = async (e) => {
@@ -659,9 +725,9 @@ function viewSaved() {
 
 function viewPage(which) {
   const P = {
-    about: `<h1>About Qareeb</h1><p>Qareeb (قریب, "near") helps you find anything around you: electricians, plumbers, mechanics, hotels, car washes, clinics, tutors and much more.</p><p>Shop owners and skilled workers can list themselves free with their exact location, phone and WhatsApp, so customers nearby can reach them directly.</p><p>Places marked <b>Map listing</b> come from <a href="https://www.openstreetmap.org" target="_blank" rel="noopener" style="color:var(--brand)">OpenStreetMap</a> contributors. Places marked <b>On Qareeb</b> were added by their owners.</p><p>Made by Resilience Technologies Labs, Islamabad.</p>`,
-    privacy: `<h1>Privacy policy</h1><p>We keep only what is needed to run Qareeb.</p><h2>What we store</h2><ul><li>Your account: name, email, an encrypted password and optional phone number.</li><li>Listings you publish: the details, location and photos you add are public.</li><li>Reviews you write are public with your name.</li></ul><h2>Your location</h2><p>Your location is used on your device to show nearby places. It is sent to our server only to search nearby and is not stored with your account.</p><h2>Your choices</h2><p>You can edit or delete your listings anytime, and delete your account (and everything in it) from the Account page.</p><h2>Contact</h2><p>Email us at shahnawaz@sustainablesolution360.com.</p>`,
-    terms: `<h1>Terms of use</h1><ul><li>List only real businesses or services that you own or are allowed to represent.</li><li>Keep details true: name, phone, location and hours.</li><li>No offensive, misleading or illegal listings or reviews. We remove listings that are reported and found to break these rules.</li><li>Deals happen directly between customers and businesses. Check prices and quality before you hire or buy.</li></ul>`,
+    about: `<h1>About Find Help</h1><p>Find Help helps you find anything around you, in any country: electricians, plumbers, mechanics, hotels, car washes, clinics, tutors and much more.</p><p>It adapts to the country you're in: local names for services, your currency, kilometres or miles, the 12- or 24-hour clock and local phone numbers.</p><p>Shop owners and skilled workers can list themselves free with their exact location, phone and WhatsApp, so customers nearby can reach them directly.</p><p>Places marked <b>Map listing</b> come from <a href="https://www.openstreetmap.org" target="_blank" rel="noopener" style="color:var(--brand)">OpenStreetMap</a> contributors. Places marked <b>On Find Help</b> were added by their owners.</p><p>Made by Resilience Technologies Labs.</p>`,
+    privacy: `<h1>Privacy policy</h1><p>We keep only what is needed to run Find Help.</p><h2>What we store</h2><ul><li>Your account: name, email, an encrypted password and optional phone number.</li><li>Listings you publish: the details, location and photos you add are public.</li><li>Reviews you write are public with your name.</li></ul><h2>Your location</h2><p>Your location is used on your device to show nearby places. It is sent to our server only to search nearby and is not stored with your account.</p><h2>Your choices</h2><p>You can edit or delete your listings anytime, and delete your account (and everything in it) from the Account page.</p><h2>Contact</h2><p>Email us at shahnawaz@sustainablesolution360.com.</p>`,
+    terms: `<h1>Terms of use</h1><ul><li>List only real businesses or services that you own or are allowed to represent.</li><li>Keep details true: name, phone, location and hours.</li><li>No offensive, misleading or illegal listings or reviews. We remove listings that are reported and found to break these rules.</li><li>Deals happen directly between customers and businesses. Check prices, licences and quality before you hire or buy.</li><li>Follow the laws of the country where your business operates, including any licence your trade needs.</li></ul>`,
   };
   view.innerHTML = `<div class="wrap page" style="max-width:720px"><div class="pagehead"><button class="back" data-back aria-label="Back">${ICON.back}</button><h1></h1></div>${P[which]}</div>`;
   $('[data-back]').onclick = goBack;
@@ -691,14 +757,21 @@ function render() {
     else if (['about', 'privacy', 'terms'].includes(parts[0])) viewPage(parts[0]);
     else location.hash = '#/';
   } catch (e) { console.error(e); view.innerHTML = `<div class="wrap"><div class="empty"><b>Something went wrong</b><p>${esc(e.message)}</p><a class="btn" href="#/">Home</a></div></div>`; }
-  document.title = 'Qareeb: find anything near you';
+  document.title = 'Find Help: find anything near you';
 }
 
 window.addEventListener('hashchange', () => { navCount++; render(); });
 $('#locbtn').onclick = () => locationSheet(false);
+// First open: guess the country from the device language, then from the network (Vercel edge),
+// and finally from the real location once the user shares or picks it.
+if (!prefs.country) setCountry(localeCountry(), 'guess');
+if (!prefs.countrySource || prefs.countrySource === 'guess') {
+  const base = (window.FH_PUBLIC_URL || (location.protocol === 'https:' ? location.origin : '')).replace(/\/$/, '');
+  if (base) fetch(base + '/api/where', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {})).then((j) => { if (j.country && (!prefs.countrySource || prefs.countrySource === 'guess') && setCountry(j.country, 'guess')) render(); }).catch(() => {});
+}
 updateLocLabel();
-if (!API) console.warn('QR_API not set: build with API_URL to connect to the server.');
-window.QR = { CATEGORIES, loc, setLoc, render, items, session, api, ApiError };
+if (!API) console.warn('FH_API not set: build with API_URL to connect to the server.');
+window.FH = { CATEGORIES, loc, setLoc, render, items, session, api, ApiError, pickArea: () => locationSheet(false), setCountry, get country() { return R; }, prefs };
 render();
 if (!hasLoc()) {
   if (navigator.permissions) navigator.permissions.query({ name: 'geolocation' }).then((p) => { if (p.state === 'granted') useGps().then(render).catch(() => locationSheet(true)); else locationSheet(true); }).catch(() => locationSheet(true));

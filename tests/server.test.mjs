@@ -3,7 +3,7 @@ import pg from 'pg';
 import http from 'node:http';
 const BASE = process.env.TEST_DATABASE_URL || 'postgres://postgres:pw@localhost:5499/postgres';
 const admin = new pg.Client({ connectionString: BASE }); await admin.connect();
-await admin.query('DROP DATABASE IF EXISTS qareeb_test'); await admin.query('CREATE DATABASE qareeb_test'); await admin.end();
+await admin.query('DROP DATABASE IF EXISTS findhelp_test'); await admin.query('CREATE DATABASE findhelp_test'); await admin.end();
 
 // mock Overpass + Nominatim
 let overpassCalls = 0;
@@ -15,14 +15,14 @@ const mock = http.createServer((req, res) => {
       { type: 'way', id: 2, center: { lat: 33.6010, lon: 73.0510 }, tags: { name: 'Pak Pharmacy', amenity: 'pharmacy', opening_hours: '24/7' } },
       { type: 'node', id: 3, lat: 33.6, lon: 73.05, tags: { amenity: 'car_wash' } },
     ] })); }
-    if (req.url.startsWith('/search')) return res.end(JSON.stringify([{ display_name: 'Rawal Enclave, Islamabad', lat: '33.62', lon: '73.11', address: { city: 'Islamabad' } }]));
-    if (req.url.startsWith('/reverse')) return res.end(JSON.stringify({ display_name: 'Street 5, Rawal Enclave, Islamabad', address: { suburb: 'Rawal Enclave', city: 'Islamabad' } }));
+    if (req.url.startsWith('/search')) return res.end(JSON.stringify([{ display_name: 'Rawal Enclave, Islamabad', lat: '33.62', lon: '73.11', address: { city: 'Islamabad', country_code: 'pk' } }]));
+    if (req.url.startsWith('/reverse')) return res.end(JSON.stringify({ display_name: 'Street 5, Rawal Enclave, Islamabad', address: { suburb: 'Rawal Enclave', city: 'Islamabad', country_code: 'pk' } }));
     res.statusCode = 404; res.end('{}');
   });
 });
 await new Promise((r) => mock.listen(0, r));
 const mp = mock.address().port;
-Object.assign(process.env, { DATABASE_URL: BASE.replace(/\/[^/]*$/, '/qareeb_test'), TOKEN_PEPPER: 'test-pepper-0123456789-abcdefgh', ALLOWED_ORIGINS: 'https://qareeb.example.com', ADMIN_KEY: 'admin-secret-key', OVERPASS_URL: `http://127.0.0.1:${mp}/interpreter`, NOMINATIM_URL: `http://127.0.0.1:${mp}`, NODE_ENV: 'test' });
+Object.assign(process.env, { DATABASE_URL: BASE.replace(/\/[^/]*$/, '/findhelp_test'), TOKEN_PEPPER: 'test-pepper-0123456789-abcdefgh', ALLOWED_ORIGINS: 'https://findhelp.example.com', ADMIN_KEY: 'admin-secret-key', OVERPASS_URL: `http://127.0.0.1:${mp}/interpreter`, NOMINATIM_URL: `http://127.0.0.1:${mp}`, NODE_ENV: 'test' });
 const db = await import('../server/db.js'); const { createServer } = await import('../server/index.js');
 db.connect(); await db.migrate(); await db.migrate();
 const server = createServer(); await new Promise((r) => server.listen(0, r));
@@ -37,8 +37,8 @@ const api = async (path, { method = 'GET', body, token, raw, origin, headers = {
 
 let r = await api('/api/health'); ok(r.body.ok && r.body.storage === 'database', 'health + database storage fallback');
 // accounts
-r = await api('/api/auth/register', { method: 'POST', body: { name: 'Ahmed', email: 'Ahmed@Example.com', password: 'secret123', phone: '0300 1234567' } });
-ok(r.status === 201 && r.body.token && r.body.user.email === 'ahmed@example.com' && r.body.user.phone === '+923001234567', 'register + normalised email/phone');
+r = await api('/api/auth/register', { method: 'POST', body: { name: 'Ahmed', email: 'Ahmed@Example.com', password: 'secret123', phone: '0300 1234567', country: 'PK' } });
+ok(r.status === 201 && r.body.token && r.body.user.email === 'ahmed@example.com' && r.body.user.phone === '+923001234567' && r.body.user.country === 'PK', 'register + normalised email/phone in country format');
 const T1 = r.body.token;
 r = await api('/api/auth/register', { method: 'POST', body: { name: 'X', email: 'ahmed@example.com', password: 'secret123' } }); ok(r.status === 400, 'short name rejected');
 r = await api('/api/auth/register', { method: 'POST', body: { name: 'Ahmed', email: 'ahmed@example.com', password: 'secret123' } }); ok(r.status === 409, 'duplicate email');
@@ -58,7 +58,7 @@ r = await api(photo.replace(/^.*\/api/, '/api')); ok(r.status === 200 && r.heade
 r = await fetch(URL0 + '/api/uploads', { method: 'POST', headers: { authorization: 'Bearer ' + T1, 'content-type': 'image/jpeg' }, body: Buffer.alloc(3.5 * 1024 * 1024, 1) }).catch(() => ({ status: 413 })); ok(r.status === 413, 'too-large photo rejected');
 
 // create listings
-const base = { kind: 'worker', category: 'electrician', name: 'Ali Electric Works', description: 'Wiring, UPS & solar', phone: '0300-1234567', whatsapp: '03001234567', address: 'Street 5', city: 'Islamabad', lat: 33.62, lng: 73.11, service_km: 15, hours: { mon: [['09:00', '18:00']], tue: [['09:00', '18:00']] }, photos: [photo] };
+const base = { country: 'PK', tz: 'Asia/Karachi', kind: 'worker', category: 'electrician', name: 'Ali Electric Works', description: 'Wiring, UPS & solar', phone: '0300-1234567', whatsapp: '03001234567', address: 'Street 5', city: 'Islamabad', lat: 33.62, lng: 73.11, service_km: 15, hours: { mon: [['09:00', '18:00']], tue: [['09:00', '18:00']] }, photos: [photo] };
 r = await api('/api/businesses', { method: 'POST', body: base }); ok(r.status === 401, 'add listing needs sign in');
 r = await api('/api/businesses', { method: 'POST', token: T1, body: base }); ok(r.status === 201 && r.body.business.phone === '+923001234567' && r.body.business.mine, 'create worker listing');
 const B1 = r.body.business.id;
@@ -98,8 +98,27 @@ r = await api(`/api/businesses/${B1}`); ok(r.body.reviews.length === 1 && r.body
 // map data from OpenStreetMap (cached)
 r = await api('/api/places?lat=33.6&lng=73.05&cat=car-wash'); ok(r.body.results.length === 2 && r.body.results[0].source === 'osm' && r.body.results[0].name === 'Shan Car Wash' && r.body.results[0].category === 'car-wash', 'OSM places mapped to categories (unnamed skipped)');
 const calls = overpassCalls; r = await api('/api/places?lat=33.6001&lng=73.0501&cat=car-wash'); ok(overpassCalls === calls && r.body.results.length === 2, 'OSM results cached for nearby users');
-r = await api('/api/geocode?q=Rawal%20Enclave'); ok(r.body.results[0].city === 'Islamabad', 'address search');
-r = await api('/api/reverse?lat=33.62&lng=73.11'); ok(r.body.label === 'Rawal Enclave, Islamabad', 'reverse geocode area label');
+r = await api('/api/geocode?q=Rawal%20Enclave'); ok(r.body.results[0].city === 'Islamabad' && r.body.results[0].country === 'PK', 'address search returns country');
+r = await api('/api/reverse?lat=33.62&lng=73.11'); ok(r.body.label === 'Rawal Enclave, Islamabad' && r.body.country === 'PK', 'reverse geocode area label + country');
+
+// worldwide: phone numbers, country and time zone follow the listing's country
+r = await api('/api/businesses', { method: 'POST', token: T1, body: { ...base, country: 'US', tz: 'America/New_York', phone: '555-01', whatsapp: null, lat: 40.73, lng: -73.99, name: 'Brooklyn Plumbing' } });
+ok(r.status === 400, 'too-short US number rejected');
+r = await api('/api/businesses', { method: 'POST', token: T1, body: { ...base, category: 'plumber', country: 'US', tz: 'America/New_York', phone: '(415) 555-2671', whatsapp: null, lat: 40.73, lng: -73.99, name: 'Brooklyn Plumbing' } });
+ok(r.status === 201 && r.body.business.phone === '+14155552671' && r.body.business.country === 'US' && r.body.business.tz === 'America/New_York', 'US listing: phone in US format, country + time zone saved');
+const BUS = r.body.business.id;
+r = await api('/api/businesses', { method: 'POST', token: T1, body: { ...base, category: 'cafe', kind: 'shop', country: 'GB', tz: 'Not/AZone', phone: '07400 123456', whatsapp: '+44 7400 123456', lat: 51.539, lng: -0.1426, name: 'Camden Café' } });
+ok(r.status === 201 && r.body.business.phone === '+447400123456' && r.body.business.whatsapp === '+447400123456' && r.body.business.tz === null, 'UK listing: UK phone format, bad time zone ignored');
+r = await api('/api/businesses', { method: 'POST', token: T1, body: { ...base, category: 'cafe', kind: 'shop', country: 'ZZ', phone: '+49 1512 3456789', whatsapp: null, lat: 52.52, lng: 13.40, name: 'Berlin Café' } });
+ok(r.status === 201 && r.body.business.country === '' && r.body.business.phone === '+4915123456789', 'unknown country dropped; full international numbers still work');
+r = await api('/api/businesses', { method: 'POST', token: T1, body: { ...base, country: 'US', phone: '0300 1234567', whatsapp: null } });
+ok(r.status === 400, 'Pakistani local number rejected for a US listing');
+r = await api('/api/nearby?lat=40.73&lng=-73.99&radius=5'); ok(r.body.results.length === 1 && r.body.results[0].name === 'Brooklyn Plumbing', 'nearby search works on another continent');
+r = await api('/api/nearby?lat=51.54&lng=-0.14&radius=5'); ok(r.body.results.length === 1 && r.body.results[0].name === 'Camden Café', 'London search only shows London');
+r = await api('/api/businesses/' + BUS, { method: 'PATCH', token: T1, body: { phone: '0300 1234567' } }); ok(r.status === 400, 'edit validates phone against the saved country');
+r = await api('/api/businesses/' + BUS, { method: 'PATCH', token: T1, body: { phone: '(646) 412-3456' } }); ok(r.status === 200 && r.body.business.phone === '+16464123456', 'edit keeps the saved country for local numbers');
+r = await api('/api/me', { method: 'PATCH', token: T1, body: { country: 'AE', phone: '050 123 4567' } }); ok(r.body.user.phone === '+971501234567' && r.body.user.country === 'AE', 'profile phone uses the profile country');
+for (const id of (await api('/api/businesses/mine', { token: T1 })).body.results.filter((b) => b.country !== 'PK').map((b) => b.id)) await api('/api/businesses/' + id, { method: 'DELETE', token: T1 });
 
 // reports + moderation
 for (let i = 0; i < 5; i++) await api(`/api/businesses/${B2}/report`, { method: 'POST', body: { reason: 'Fake listing' }, headers: { 'x-forwarded-for': '10.0.0.' + i } });
@@ -110,7 +129,7 @@ r = await api(`/api/admin/businesses/${B2}`, { method: 'POST', body: { status: '
 r = await api('/api/nearby?lat=33.63&lng=73.12&radius=5&cat=car-wash'); ok(r.body.results.length === 1, 'admin restores listing');
 
 // CORS
-r = await api('/api/health', { origin: 'https://qareeb.example.com' }); ok(r.headers.get('access-control-allow-origin') === 'https://qareeb.example.com', 'CORS allowed origin');
+r = await api('/api/health', { origin: 'https://findhelp.example.com' }); ok(r.headers.get('access-control-allow-origin') === 'https://findhelp.example.com', 'CORS allowed origin');
 r = await api('/api/businesses', { method: 'POST', token: T1, body: base, origin: 'https://evil.example' }); ok(r.status === 403, 'writes from other sites blocked');
 
 // delete

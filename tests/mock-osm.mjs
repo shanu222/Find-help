@@ -16,8 +16,15 @@ http.createServer((req, res) => {
       const keep = places.filter((p) => Object.entries(p.tags).some(([k, v]) => q.includes(`"${k}"="${v}"`)) || !/"(amenity|shop|craft|tourism)"="/.test(q));
       return res.end(JSON.stringify({ elements: keep }));
     }
-    if (req.url.startsWith('/search')) return res.end(JSON.stringify([{ display_name: 'Saddar, Rawalpindi, Punjab, Pakistan', lat: '33.5973', lon: '73.0479', address: { city: 'Rawalpindi' } }, { display_name: 'Rawal Enclave, Islamabad, Pakistan', lat: '33.6250', lon: '73.1100', address: { city: 'Islamabad' } }]));
-    if (req.url.startsWith('/reverse')) return res.end(JSON.stringify({ display_name: 'Street 7, Rawal Enclave, Islamabad, Pakistan', address: { suburb: 'Rawal Enclave', city: 'Islamabad' } }));
+    const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/search') {
+      if (/london/i.test(u.searchParams.get('q') || '')) return res.end(JSON.stringify([{ display_name: 'Camden Town, London, England, United Kingdom', lat: '51.5390', lon: '-0.1426', address: { city: 'London', country_code: 'gb' } }]));
+      return res.end(JSON.stringify([{ display_name: 'Saddar, Rawalpindi, Punjab, Pakistan', lat: '33.5973', lon: '73.0479', address: { city: 'Rawalpindi', country_code: 'pk' } }, { display_name: 'Rawal Enclave, Islamabad, Pakistan', lat: '33.6250', lon: '73.1100', address: { city: 'Islamabad', country_code: 'pk' } }]));
+    }
+    if (u.pathname === '/reverse') {
+      if (+u.searchParams.get('lat') > 45) return res.end(JSON.stringify({ display_name: 'Camden High Street, Camden Town, London, United Kingdom', address: { suburb: 'Camden Town', city: 'London', country_code: 'gb' } }));
+      return res.end(JSON.stringify({ display_name: 'Street 7, Rawal Enclave, Islamabad, Pakistan', address: { suburb: 'Rawal Enclave', city: 'Islamabad', country_code: 'pk' } }));
+    }
     res.statusCode = 404; res.end('{}');
   });
 }).listen(port, () => console.log('mock osm on', port));
