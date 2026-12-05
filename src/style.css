@@ -345,3 +345,9 @@ select.inp { appearance: auto; background: var(--card); }
 @media (min-width: 1800px) { .topbar { padding-left: max(16px, calc((100vw - 1480px) / 2 + 16px)); padding-right: max(16px, calc((100vw - 1480px) / 2 + 16px)); } }
 /* touch screens: comfortable tap targets */
 @media (pointer: coarse) { .chip { min-height: 38px; } .acts a, .reply-card .acts a { min-height: 36px; } }
+/* sign-in */
+.gbtn { gap: 10px; font-weight: 700; margin: 6px 0 4px; } .gbtn svg { flex: none; }
+.ordiv { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12.5px; margin: 12px 0 2px; } .ordiv::before, .ordiv::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.linkbtn { color: var(--brand-d); font-weight: 700; font-size: 14px; padding: 6px 2px; } .linkbtn:disabled { color: var(--muted); }
+.codein { text-align: center; font-size: 26px; letter-spacing: 10px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.vbanner { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border-color: var(--brand); background: var(--brand-l); }

@@ -5,6 +5,10 @@ const call = async (path, body, token) => {
   const j = await r.json(); if (!r.ok) throw new Error(path + ' ' + JSON.stringify(j)); return j;
 };
 const { token } = await call('/api/auth/register', { name: 'Seed Owner', email: 'seed@example.com', password: 'password123', country: 'PK' });
+// verify the email when the server sends codes (test mail server on port 8199)
+if (process.env.MAIL_MOCK !== '0') {
+  try { const m = await (await fetch('http://127.0.0.1:8199/mail/last?to=seed@example.com')).json(); if (m.code) await call('/api/auth/verify', { code: m.code }, token); } catch (e) { /* no mail mock */ }
+}
 const week = { mon: [['09:00', '21:00']], tue: [['09:00', '21:00']], wed: [['09:00', '21:00']], thu: [['09:00', '21:00']], fri: [['09:00', '21:00']], sat: [['10:00', '18:00']], sun: [] };
 const pk = { country: 'PK', tz: 'Asia/Karachi', hours: week, city: 'Islamabad' };
 const list = [

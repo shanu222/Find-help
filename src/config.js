@@ -6,12 +6,12 @@ import { api } from './api.js';
 
 const KEY = 'nearby.config';
 const read = () => { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { return null; } };
-export const cfg = { settings: structuredCloneSafe(DEFAULT_SETTINGS), ai: { search: false, write: false }, loaded: false };
+export const cfg = { settings: structuredCloneSafe(DEFAULT_SETTINGS), ai: { search: false, write: false }, auth: { google: false, verify: false, reset: false }, loaded: false };
 function structuredCloneSafe(o) { return JSON.parse(JSON.stringify(o)); }
 
 function merge(s) {
   const d = DEFAULT_SETTINGS; const x = s || {};
-  return { ...d, ...x, banner: { ...d.banner, ...(x.banner || {}) }, maintenance: { ...d.maintenance, ...(x.maintenance || {}) }, features: { ...d.features, ...(x.features || {}) }, limits: { ...d.limits, ...(x.limits || {}) }, categories: { overrides: {}, custom: [], ...(x.categories || {}) }, pages: { ...d.pages, ...(x.pages || {}) }, map: { ...d.map, ...(x.map || {}) } };
+  return { ...d, ...x, banner: { ...d.banner, ...(x.banner || {}) }, maintenance: { ...d.maintenance, ...(x.maintenance || {}) }, features: { ...d.features, ...(x.features || {}) }, limits: { ...d.limits, ...(x.limits || {}) }, categories: { overrides: {}, custom: [], ...(x.categories || {}) }, pages: { ...d.pages, ...(x.pages || {}) }, firebase: { ...d.firebase, ...(x.firebase || {}) }, map: { ...d.map, ...(x.map || {}) } };
 }
 
 function shade(hex, f) { // f < 0 darker, f > 0 lighter (mix with white)
@@ -45,14 +45,14 @@ export function applyConfig() {
 /** Uses the cached copy right away, then fetches the latest. Calls onChange if anything changed. */
 export function loadConfig(onChange) {
   const cached = read();
-  if (cached) { cfg.settings = merge(cached.settings); cfg.ai = cached.ai || cfg.ai; }
+  if (cached) { cfg.settings = merge(cached.settings); cfg.ai = cached.ai || cfg.ai; cfg.auth = cached.auth || cfg.auth; }
   applyConfig();
   return api('/api/config').then((j) => {
-    const before = JSON.stringify({ s: cfg.settings, a: cfg.ai });
-    cfg.settings = merge(j.settings); cfg.ai = j.ai || { search: false, write: false }; cfg.loaded = true;
-    try { localStorage.setItem(KEY, JSON.stringify({ settings: j.settings, ai: cfg.ai })); } catch (e) { /* full */ }
+    const before = JSON.stringify({ s: cfg.settings, a: cfg.ai, u: cfg.auth });
+    cfg.settings = merge(j.settings); cfg.ai = j.ai || { search: false, write: false }; cfg.auth = j.auth || cfg.auth; cfg.loaded = true;
+    try { localStorage.setItem(KEY, JSON.stringify({ settings: j.settings, ai: cfg.ai, auth: cfg.auth })); } catch (e) { /* full */ }
     applyConfig();
-    if (JSON.stringify({ s: cfg.settings, a: cfg.ai }) !== before && onChange) onChange();
+    if (JSON.stringify({ s: cfg.settings, a: cfg.ai, u: cfg.auth }) !== before && onChange) onChange();
   }).catch(() => { /* offline: keep cached settings */ });
 }
 export function setConfig(settings) { cfg.settings = merge(settings); try { const c = read() || {}; localStorage.setItem(KEY, JSON.stringify({ ...c, settings })); } catch (e) { /* full */ } applyConfig(); }

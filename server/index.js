@@ -13,6 +13,8 @@ import { publicSettings, DEFAULT_SETTINGS } from '../shared/settings.js';
 import { getSettings, saveSettings, resetSettings, encrypt } from './store.js';
 import { PROVIDERS, callAI, callOne, aiAvailable, parseJson } from './ai.js';
 import { CATEGORIES } from '../shared/categories.js';
+import { sendMail, codeEmail, mailEnabled } from './mail.js';
+import { verifyFirebaseToken } from './firebase.js';
 
 const scrypt = promisify(crypto.scrypt);
 const q = (...a) => db.pool.query(...a);
@@ -69,16 +71,38 @@ async function currentUser(req) {
   const u = await q('SELECT * FROM users WHERE id = $1', [rows[0].user_id]);
   return u.rows[0] && !u.rows[0].banned ? u.rows[0] : null;
 }
-const publicUser = (u) => ({ id: String(u.id), name: u.name, email: u.email, phone: u.phone || null, country: u.country || '', role: u.role === 'admin' ? 'admin' : 'user' });
+const publicUser = (u) => ({ id: String(u.id), name: u.name, email: u.email, phone: u.phone || null, country: u.country || '', role: u.role === 'admin' ? 'admin' : 'user', emailVerified: !!u.email_verified, google: !!u.google_uid, hasPassword: !!u.pass_hash, avatar: u.avatar || null });
 
 /** Creates the admin account from ADMIN_EMAIL / ADMIN_PASSWORD on first start (or promotes that account). */
 export async function ensureAdmin() {
   if (!config.adminEmail) return;
   const { rows } = await q('SELECT id, role FROM users WHERE email = $1', [config.adminEmail]);
-  if (rows[0]) { if (rows[0].role !== 'admin') await q("UPDATE users SET role = 'admin', banned = false WHERE id = $1", [rows[0].id]); return; }
+  if (rows[0]) { if (rows[0].role !== 'admin') await q("UPDATE users SET role = 'admin', banned = false, email_verified = true WHERE id = $1", [rows[0].id]); return; }
   if (!config.adminPassword || config.adminPassword.length < 8) { console.warn('ADMIN_PASSWORD missing or shorter than 8 characters: admin account not created.'); return; }
-  await q("INSERT INTO users (email, pass_hash, name, role) VALUES ($1, $2, 'Admin', 'admin')", [config.adminEmail, await hashPassword(config.adminPassword)]);
+  await q("INSERT INTO users (email, pass_hash, name, role, email_verified) VALUES ($1, $2, 'Admin', 'admin', true)", [config.adminEmail, await hashPassword(config.adminPassword)]);
   console.log('admin account created for', config.adminEmail);
+}
+// ---------------- email codes ----------------
+const verifyOn = (S) => !!S.features.emailVerification && mailEnabled();
+const codeHash = (email, purpose, code) => crypto.createHash('sha256').update(`${config.tokenPepper}:${purpose}:${email}:${code}`).digest('hex');
+async function sendCode(email, purpose, S) {
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  await q('DELETE FROM email_codes WHERE (email = $1 AND purpose = $2) OR expires_at < now() - interval \'1 day\'', [email, purpose]);
+  await q("INSERT INTO email_codes (email, purpose, code_hash, expires_at) VALUES ($1, $2, $3, now() + interval '15 minutes')", [email, purpose, codeHash(email, purpose, code)]);
+  try { await sendMail({ to: email, ...codeEmail({ appName: S.appName, color: S.brandColor, code, purpose, minutes: 15 }) }); }
+  catch (e) { console.error(e.message); throw new HttpError(502, 'mail_failed', "We couldn't send the email. Please try again in a minute."); }
+}
+async function checkCode(email, purpose, code) {
+  const { rows } = await q('SELECT * FROM email_codes WHERE email = $1 AND purpose = $2 ORDER BY created_at DESC LIMIT 1', [email, purpose]);
+  const r = rows[0];
+  if (!r || new Date(r.expires_at) < new Date()) throw bad('This code has expired. Ask for a new one.', 'code_expired');
+  if (r.attempts >= 5) throw bad('Too many wrong tries. Ask for a new code.', 'code_locked');
+  const want = Buffer.from(r.code_hash); const got = Buffer.from(codeHash(email, purpose, code));
+  if (code.length !== 6 || want.length !== got.length || !crypto.timingSafeEqual(want, got)) {
+    await q('UPDATE email_codes SET attempts = attempts + 1 WHERE id = $1', [r.id]);
+    throw bad('That code is not right. Check the email and try again.', 'bad_code');
+  }
+  await q('DELETE FROM email_codes WHERE email = $1 AND purpose = $2', [email, purpose]);
 }
 async function audit(admin, action, detail) { await q('INSERT INTO audit_log (admin_id, action, detail) VALUES ($1,$2,$3)', [admin ? admin.id : null, action, JSON.stringify(detail || {})]).catch(() => {}); }
 const countryOf = (v) => (isCountry(v) ? String(v).toUpperCase() : '');
@@ -176,11 +200,13 @@ async function route(req, res, url) {
   const me = await currentUser(req);
   const isAdmin = !!me && me.role === 'admin';
   const requireUser = () => { if (!me) throw new HttpError(401, 'unauthorized', 'Please sign in first.'); return me; };
+  // listing, posting, reviewing and uploading need a verified email (when emails are set up)
+  const requireVerified = () => { const u = requireUser(); if (verifyOn(S) && !u.email_verified && u.role !== 'admin') throw new HttpError(403, 'verify_email', 'Please verify your email first.'); return u; };
 
   // --- app settings for the web app and the Android app ---
   if (p === '/api/config' && m === 'GET') {
     const ai = await aiAvailable();
-    return json(res, 200, { settings: publicSettings(S), ai: { search: S.features.aiSearch && ai.any, write: S.features.aiWrite && ai.any, photos: S.features.aiSearch && S.features.aiPhotos && ai.vision } });
+    return json(res, 200, { settings: publicSettings(S), auth: { google: !!(S.features.googleSignIn && S.firebase.projectId && S.firebase.apiKey), verify: verifyOn(S), reset: mailEnabled() }, ai: { search: S.features.aiSearch && ai.any, write: S.features.aiWrite && ai.any, photos: S.features.aiSearch && S.features.aiPhotos && ai.vision } });
   }
   if (S.maintenance.on && m !== 'GET' && !isAdmin && !['/api/auth/login', '/api/auth/logout'].includes(p)) throw new HttpError(503, 'maintenance', S.maintenance.text || 'The app is under maintenance. Please try again soon.');
 
@@ -198,8 +224,10 @@ async function route(req, res, url) {
     const phone = b.phone ? normalizePhone(b.phone, country) : null;
     if (b.phone && !phone) throw bad('Enter a valid phone number, or leave it empty.');
     try {
-      const { rows } = await q('INSERT INTO users (email, pass_hash, name, phone, country) VALUES ($1,$2,$3,$4,$5) RETURNING *', [email, await hashPassword(pw), name, phone, country]);
-      return json(res, 201, { token: await newSession(rows[0].id), user: publicUser(rows[0]) });
+      const { rows } = await q('INSERT INTO users (email, pass_hash, name, phone, country, email_verified) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *', [email, await hashPassword(pw), name, phone, country, !verifyOn(S)]);
+      const token = await newSession(rows[0].id);
+      let codeSent = false; if (verifyOn(S)) { try { await sendCode(email, 'verify', S); codeSent = true; } catch (e) { /* they can ask again */ } }
+      return json(res, 201, { token, user: publicUser(rows[0]), codeSent });
     } catch (e) { if (e.code === '23505') throw new HttpError(409, 'email_taken', 'An account with this email already exists. Sign in instead.'); throw e; }
   }
   if (p === '/api/auth/login' && m === 'POST') {
@@ -228,9 +256,65 @@ async function route(req, res, url) {
     return json(res, 200, { ok: true });
   }
 
+  // --- email codes (verify email, reset password) and Google sign-in ---
+  if (p === '/api/auth/verify/send' && m === 'POST') {
+    const u = requireUser();
+    if (u.email_verified) return json(res, 200, { ok: true, verified: true });
+    if (limited('vs:' + u.id, 5, 3600000) || limited('vsip:' + ip, 20, 3600000)) throw new HttpError(429, 'rate_limited', 'Too many codes asked for. Try again in an hour.');
+    await sendCode(u.email, 'verify', S);
+    return json(res, 200, { ok: true });
+  }
+  if (p === '/api/auth/verify' && m === 'POST') {
+    const u = requireUser(); const b = await readJson(req);
+    if (u.email_verified) return json(res, 200, { user: publicUser(u) });
+    await checkCode(u.email, 'verify', String(b.code || '').replace(/\D/g, ''));
+    const { rows } = await q('UPDATE users SET email_verified = true WHERE id = $1 RETURNING *', [u.id]);
+    return json(res, 200, { user: publicUser(rows[0]) });
+  }
+  if (p === '/api/auth/reset/send' && m === 'POST') {
+    const b = await readJson(req); const email = cleanEmail(b.email);
+    if (!email) throw bad('Enter a valid email address.');
+    if (!mailEnabled()) throw new HttpError(503, 'no_mail', 'Password reset by email is not available yet. Please contact us.');
+    if (limited('rs:' + email, 5, 3600000) || limited('rsip:' + ip, 20, 3600000)) throw new HttpError(429, 'rate_limited', 'Too many codes asked for. Try again in an hour.');
+    const { rows } = await q('SELECT id, banned FROM users WHERE email = $1', [email]);
+    if (rows[0] && !rows[0].banned) await sendCode(email, 'reset', S);
+    return json(res, 200, { ok: true }); // same answer either way, so nobody can test which emails have accounts
+  }
+  if (p === '/api/auth/reset' && m === 'POST') {
+    const b = await readJson(req); const email = cleanEmail(b.email); const pw = String(b.password || '');
+    if (!email) throw bad('Enter a valid email address.');
+    if (pw.length < 8 || pw.length > 128) throw bad('Use a password with at least 8 characters.');
+    if (limited('rc:' + ip, 30, 3600000)) throw new HttpError(429, 'rate_limited', 'Too many tries. Try again later.');
+    await checkCode(email, 'reset', String(b.code || '').replace(/\D/g, ''));
+    const { rows } = await q('UPDATE users SET pass_hash = $2, email_verified = true WHERE email = $1 AND NOT banned RETURNING *', [email, await hashPassword(pw)]);
+    if (!rows[0]) throw bad('This code is not valid.');
+    await q('DELETE FROM sessions WHERE user_id = $1', [rows[0].id]);
+    return json(res, 200, { token: await newSession(rows[0].id), user: publicUser(rows[0]) });
+  }
+  if (p === '/api/auth/google' && m === 'POST') {
+    if (!S.features.googleSignIn) throw new HttpError(403, 'closed', 'Google sign-in is turned off.');
+    if (limited('g:' + ip, 60, 3600000)) throw new HttpError(429, 'rate_limited', 'Too many sign-in attempts. Try again later.');
+    const b = await readJson(req);
+    const g = await verifyFirebaseToken(b.idToken, S.firebase.projectId);
+    let { rows } = await q('SELECT * FROM users WHERE google_uid = $1', [g.uid]);
+    let user = rows[0];
+    if (!user && g.emailVerified) { ({ rows } = await q('SELECT * FROM users WHERE email = $1', [g.email])); user = rows[0]; }
+    if (user && user.banned) throw new HttpError(403, 'banned', 'This account has been suspended.');
+    if (user) {
+      ({ rows } = await q('UPDATE users SET google_uid = $2, email_verified = email_verified OR $3, avatar = coalesce(nullif($4, \'\'), avatar) WHERE id = $1 RETURNING *', [user.id, g.uid, g.emailVerified, g.picture.slice(0, 400)])); user = rows[0];
+    } else {
+      if (!S.features.signups) throw new HttpError(403, 'closed', 'New sign-ups are paused right now. Please try again later.');
+      const name = cleanText(g.name || g.email.split('@')[0], 40) || 'Friend';
+      try { ({ rows } = await q("INSERT INTO users (email, pass_hash, name, google_uid, email_verified, avatar, country) VALUES ($1, '', $2, $3, $4, $5, $6) RETURNING *", [g.email, hasBadWords(name) ? 'Friend' : name, g.uid, g.emailVerified, g.picture.slice(0, 400), countryOf(b.country)])); }
+      catch (e) { if (e.code === '23505') throw new HttpError(409, 'email_taken', 'An account with this email already exists. Sign in with your password, then try Google again.'); throw e; }
+      user = rows[0];
+    }
+    return json(res, 200, { token: await newSession(user.id), user: publicUser(user) });
+  }
+
   // --- photos ---
   if (p === '/api/uploads' && m === 'POST') {
-    const u = requireUser();
+    const u = requireVerified();
     if (limited('up:' + u.id, 60, 3600000)) throw new HttpError(429, 'rate_limited', 'Too many uploads. Try again later.');
     const buf = await readRaw(req, 3 * 1024 * 1024);
     if (buf.length < 100) throw bad('That photo is empty.');
@@ -274,7 +358,7 @@ async function route(req, res, url) {
 
   // --- listings ---
   if (p === '/api/businesses' && m === 'POST') {
-    const u = requireUser();
+    const u = requireVerified();
     if (!S.features.listings && !isAdmin) throw new HttpError(403, 'closed', 'Adding new listings is paused right now.');
     if (!isAdmin && limited('biz:' + u.id, 15, 86400000)) throw new HttpError(429, 'rate_limited', 'You have added a lot of listings today. Try again tomorrow.');
     const { rows: cnt } = await q('SELECT count(*)::int AS n FROM businesses WHERE owner_id = $1', [u.id]);
@@ -318,7 +402,7 @@ async function route(req, res, url) {
       await q('DELETE FROM businesses WHERE id = $1', [id]); return json(res, 200, { ok: true });
     }
     if (sub === '/reviews' && m === 'POST') {
-      const u = requireUser();
+      const u = requireVerified();
       if (!S.features.reviews) throw new HttpError(403, 'closed', 'Reviews are turned off right now.');
       if (mine) throw bad('You cannot review your own listing.');
       if (limited('rev:' + u.id, 20, 3600000)) throw new HttpError(429, 'rate_limited', 'Too many reviews. Try again later.');
@@ -355,7 +439,7 @@ async function route(req, res, url) {
   // --- problem requests: a person posts a problem, nearby pros in that category reply ---
   const reqView = (r, extra = {}) => ({ id: String(r.id), category: r.category, title: r.title, details: r.details, photos: r.photos, area: r.area, country: r.country, urgency: r.urgency, status: r.status, created_at: r.created_at, expires_at: r.expires_at, ...extra });
   if (p === '/api/requests' && m === 'POST') {
-    const u = requireUser();
+    const u = requireVerified();
     if (!S.features.requests) throw new HttpError(403, 'closed', 'Requests are turned off right now.');
     if (S.limits.requestsPerDay === 0 || limited('rq:' + u.id, S.limits.requestsPerDay, 86400000)) throw new HttpError(429, 'rate_limited', `You can post ${S.limits.requestsPerDay} requests a day.`);
     const b = await readJson(req, 32768);
@@ -405,7 +489,7 @@ async function route(req, res, url) {
   if (rqm) {
     const { rows } = await q('SELECT * FROM requests WHERE id = $1', [rqm[1]]); const rq = rows[0];
     if (!rq || rq.status === 'hidden') throw new HttpError(404, 'not_found', 'This request is no longer available.');
-    const u = requireUser(); const own = String(rq.user_id) === String(u.id);
+    const u = rqm[2] ? requireVerified() : requireUser(); const own = String(rq.user_id) === String(u.id);
     if (!rqm[2] && m === 'PATCH') { if (!own) throw new HttpError(403, 'forbidden', 'Not your request.'); const b = await readJson(req); if (!['open', 'closed'].includes(b.status)) throw bad('status must be open or closed'); await q('UPDATE requests SET status = $2 WHERE id = $1', [rq.id, b.status]); return json(res, 200, { ok: true }); }
     if (!rqm[2] && m === 'DELETE') { if (!own) throw new HttpError(403, 'forbidden', 'Not your request.'); await q('DELETE FROM requests WHERE id = $1', [rq.id]); return json(res, 200, { ok: true }); }
     if (rqm[2] && m === 'POST') {
@@ -549,7 +633,7 @@ openNow = they need it now, tonight or urgently. comesToYou = the job is at thei
       const text = cleanText(url.searchParams.get('q') || '', 60).toLowerCase();
       if (text) { params.push('%' + text.replace(/[%_\\]/g, '\\$&') + '%'); where = 'WHERE lower(u.email) LIKE $1 OR lower(u.name) LIKE $1 OR u.phone LIKE $1'; }
       const { rows } = await q(`SELECT u.*, (SELECT count(*)::int FROM businesses b WHERE b.owner_id = u.id) AS listings FROM users u ${where} ORDER BY u.created_at DESC LIMIT 50 OFFSET ${page * 50}`, params);
-      return json(res, 200, { results: rows.map((u) => ({ ...publicUser(u), banned: u.banned, listings: u.listings, created_at: u.created_at })) });
+      return json(res, 200, { results: rows.map((u) => ({ ...publicUser(u), banned: u.banned, listings: u.listings, created_at: u.created_at })), mail: mailEnabled() });
     }
     const um = p.match(/^\/api\/admin\/users\/(\d+)$/);
     if (um) {
@@ -560,6 +644,7 @@ openNow = they need it now, tonight or urgently. comesToYou = the job is at thei
         const b = await readJson(req);
         if (self && (b.role === 'user' || b.banned === true)) throw bad('You cannot remove your own admin access.');
         if (b.role !== undefined) { if (!['user', 'admin'].includes(b.role)) throw bad('role must be user or admin'); await q('UPDATE users SET role = $2 WHERE id = $1', [um[1], b.role]); }
+        if (b.emailVerified === true) await q('UPDATE users SET email_verified = true WHERE id = $1', [um[1]]);
         if (b.banned !== undefined) { await q('UPDATE users SET banned = $2 WHERE id = $1', [um[1], !!b.banned]); if (b.banned) { await q('DELETE FROM sessions WHERE user_id = $1', [um[1]]); await q("UPDATE businesses SET status = 'hidden' WHERE owner_id = $1", [um[1]]); } }
         await audit(admin, 'user.update', { id: um[1], role: b.role, banned: b.banned });
         const u2 = (await q('SELECT * FROM users WHERE id = $1', [um[1]])).rows[0];

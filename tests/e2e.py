@@ -7,6 +7,15 @@ URL = os.environ.get('URL', 'http://localhost:4501/')
 SHOTS = os.environ.get('SHOTS', '/tmp/q-shots'); os.makedirs(SHOTS, exist_ok=True)
 CHROME = os.environ.get('CHROME', '/usr/bin/google-chrome')
 GEO = {'latitude': 33.6250, 'longitude': 73.1100}
+def mail_code(to):
+    import urllib.request, json as _j
+    for _ in range(20):
+        try:
+            m = _j.loads(urllib.request.urlopen('http://127.0.0.1:8199/mail/last?to=' + to).read())
+            if m.get('code'): return m['code']
+        except Exception: pass
+        import time as _t; _t.sleep(0.3)
+    return None
 passed = 0; failed = []
 def check(c, m):
     global passed
@@ -87,8 +96,11 @@ with sync_playwright() as p:
     # account + add business wizard
     pg.goto(URL + '#/add')
     check(wait_for(pg, "!!document.querySelector('#authf')"), 'adding needs an account')
-    pg.fill('#a-n', 'Shahnawaz'); import time; pg.fill('#a-e', f'owner{int(time.time())}@test.pk'); pg.fill('#a-p', 'password123'); pg.fill('#a-ph', '03401234567')
+    pg.fill('#a-n', 'Shahnawaz'); import time; owner_email = f'owner{int(time.time())}@test.pk'; pg.fill('#a-e', owner_email); pg.fill('#a-p', 'password123'); pg.fill('#a-ph', '03401234567')
     pg.click('#authf button[type=submit]')
+    check(wait_for(pg, "!!document.querySelector('#v-code')"), 'after sign-up: enter the email code')
+    code = mail_code(owner_email); check(bool(code), 'verification email sent'); pg.fill('#v-code', code or '')
+    check(wait_for(pg, "document.querySelector('#toasts').innerText.includes('Email verified')"), 'email verified with the code')
     check(wait_for(pg, "!!document.querySelector('[data-kind]')"), 'account created, wizard opens')
     pg.click('[data-kind="worker"]'); pg.fill('#w-cs', 'ac'); pg.click('#w-cats button[data-cat="ac-repair"]')
     pg.screenshot(path=f'{SHOTS}/6-add-step1.png')

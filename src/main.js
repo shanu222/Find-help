@@ -1,7 +1,6 @@
 // Nearby web app: explore nearby, categories, map, details, add/edit listings, account.
 import { CATEGORIES, CAT, GROUPS, DAYS, openStatus, fmtTime, distanceKm, matchCategories, CAT_OVERRIDES, isHidden, catIcon } from '../shared/categories.js';
 import { cfg, loadConfig, setConfig } from './config.js';
-import { viewAdmin } from './admin.js';
 import { countryProfile, COUNTRY_CODES, countryName, isCountry } from '../shared/countries.js';
 import { normalizePhone, formatPhone, phoneExample } from '../shared/phone.js';
 import { api, API, ApiError, session, setSession, signedIn, loc, setLoc, hasLoc, locate, saved, isSaved, toggleSaved, recent, addRecent, draft, photoUrl, prefs, setPrefs, lang, deviceTz, localeCountry } from './api.js';
@@ -428,7 +427,7 @@ function renderDetail(it, reviews = []) {
 }
 
 function reviewSheet(it) {
-  if (!signedIn()) { authSheet('Sign in to write a review', () => reviewSheet(it)); return; }
+  if (!signedIn() || needsVerify()) { whenVerified('Sign in to write a review', () => reviewSheet(it)); return; }
   let rating = 0;
   const el = sheet(`<h2>Review ${esc(it.name)}</h2><div class="rate" id="rate">${[1, 2, 3, 4, 5].map((n) => `<button data-a="r${n}" aria-label="${n} stars">★</button>`).join('')}</div>
     <div class="field"><label for="rv-t">Your experience (optional)</label><textarea class="inp" id="rv-t" maxlength="500" placeholder="Were they on time? Fair price? Good work?"></textarea></div>
@@ -469,18 +468,21 @@ function goBack() { if (navCount > 0) history.back(); else location.hash = '#/';
 // ---------------- auth ----------------
 function authForm(mode, title, done) {
   return {
-    html: `<h1>${esc(title)}</h1><div class="tabs"><button type="button" data-mode="login" class="${mode === 'login' ? 'on' : ''}">Sign in</button><button type="button" data-mode="register" class="${mode === 'register' ? 'on' : ''}">Create account</button></div>
+    html: `<h1>${esc(title)}</h1>${googleAvailable() ? `<button type="button" class="btn wide gbtn" data-google><svg viewBox="0 0 48 48" width="20" height="20" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg> Continue with Google</button><div class="ordiv"><span>or with email</span></div>` : ''}<div class="tabs"><button type="button" data-mode="login" class="${mode === 'login' ? 'on' : ''}">Sign in</button><button type="button" data-mode="register" class="${mode === 'register' ? 'on' : ''}">Create account</button></div>
       <form id="authf" novalidate>
         ${mode === 'register' ? '<div class="field"><label for="a-n">Your name</label><input class="inp" id="a-n" autocomplete="name" required maxlength="40"></div>' : ''}
         <div class="field"><label for="a-e">Email</label><input class="inp" id="a-e" type="email" autocomplete="email" inputmode="email" required></div>
         <div class="field"><label for="a-p">Password</label><input class="inp" id="a-p" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" minlength="8" required>${mode === 'register' ? '<small>At least 8 characters.</small>' : ''}</div>
-        ${mode === 'register' ? '<div class="field"><label for="a-ph">Phone (optional)</label><input class="inp" id="a-ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="${esc(phoneHint())}"></div>' : ''}
+        ${mode === 'register' ? `<div class="field"><label for="a-ph">Phone (optional)</label><input class="inp" id="a-ph" type="tel" inputmode="tel" autocomplete="tel" placeholder="${esc(phoneHint())}"></div>` : ''}
         <p class="err" id="a-err" hidden></p>
         <button class="btn primary wide" type="submit">${mode === 'login' ? 'Sign in' : 'Create account'}</button>
+        ${mode === 'login' && cfg.auth?.reset ? '<p style="text-align:center;margin:12px 0 0"><button type="button" class="linkbtn" data-forgot>Forgot password?</button></p>' : ''}
         ${mode === 'register' ? '<p class="muted" style="font-size:12px;margin-top:10px">By continuing you agree to the <a href="#/terms" style="color:var(--brand)">terms</a> and <a href="#/privacy" style="color:var(--brand)">privacy policy</a>.</p>' : ''}
       </form>`,
     bind(root, rerender) {
       $$('[data-mode]', root).forEach((b) => (b.onclick = () => rerender(b.dataset.mode)));
+      const g = $('[data-google]', root); if (g) g.onclick = () => googleSignIn(g, () => { if (needsVerify()) verifyPanel(root, done, {}); else done(); });
+      const fg = $('[data-forgot]', root); if (fg) fg.onclick = () => resetPanel(root, done, $('#a-e', root).value);
       $('#authf', root).onsubmit = async (e) => {
         e.preventDefault();
         const btn = $('button[type=submit]', root); const err = $('#a-err', root); err.hidden = true; btn.disabled = true;
@@ -489,12 +491,104 @@ function authForm(mode, title, done) {
           if (mode === 'register') { body.name = $('#a-n', root).value; body.phone = $('#a-ph', root).value; body.country = R.cc; }
           const r = await api(mode === 'login' ? '/api/auth/login' : '/api/auth/register', { method: 'POST', body });
           setSession(r.token, r.user); refreshCounts(); toast(mode === 'login' ? `Welcome back, ${r.user.name}` : `Welcome to ${appName()}, ${r.user.name}!`, 'ok');
-          done();
+          if (needsVerify()) verifyPanel(root, done, { sent: mode === 'register' && r.codeSent }); else done();
         } catch (ex) { btn.disabled = false; err.hidden = false; err.textContent = ex.message; }
       };
     },
   };
 }
+// ---------------- email verification, password reset, Google ----------------
+// In the Android app Google sign-in needs the native plugin (see docs/ANDROID.md); hide the button without it.
+const googleAvailable = () => !!cfg.auth?.google && (!window.Capacitor?.isNativePlatform?.() || !!window.Capacitor?.Plugins?.FirebaseAuthentication);
+const needsVerify = () => !!(cfg.auth?.verify && session.user && !session.user.emailVerified && session.user.role !== 'admin');
+const codeInput = (id) => `<input class="inp codein" id="${id}" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" placeholder="••••••" aria-label="6-digit code">`;
+function verifyPanel(root, done, { sent = false } = {}) {
+  const box = root.classList?.contains('sheet-bg') ? root.querySelector('.sheet') : root.querySelector('.auth') || root;
+  const keep = box.querySelector('.x'); // sheet close button
+  box.innerHTML = `${keep ? keep.outerHTML : ''}<h1>📧 Check your email</h1><p class="muted">We ${sent ? 'sent' : 'will send'} a 6-digit code to <b>${esc(session.user.email)}</b>. Enter it to verify your email. Check spam if you don't see it.</p>
+    <div class="field">${codeInput('v-code')}</div><p class="err" id="v-err" hidden></p>
+    <button class="btn primary wide" data-v="ok">Verify</button>
+    <div class="row" style="justify-content:space-between;margin-top:12px;gap:10px"><button type="button" class="linkbtn" data-v="resend">Send a new code</button><button type="button" class="linkbtn" data-v="later">Later</button></div>`;
+  const err = (m) => { const e = box.querySelector('#v-err'); e.hidden = !m; e.textContent = m || ''; };
+  let wait = 0; const resend = box.querySelector('[data-v=resend]');
+  const tick = () => { if (wait > 0) { resend.disabled = true; resend.textContent = `Send a new code (${wait}s)`; wait--; setTimeout(tick, 1000); } else { resend.disabled = false; resend.textContent = 'Send a new code'; } };
+  const send = async () => { try { await api('/api/auth/verify/send', { method: 'POST' }); wait = 60; tick(); toast('Code sent', 'ok'); } catch (e) { err(e.message); } };
+  if (!sent) send(); else { wait = 60; tick(); }
+  const code = box.querySelector('#v-code'); setTimeout(() => code.focus(), 50);
+  const submit = async (b) => {
+    err(''); if (code.value.replace(/\D/g, '').length !== 6) { err('Enter the 6-digit code from the email.'); return; }
+    b.disabled = true;
+    try { const r = await api('/api/auth/verify', { method: 'POST', body: { code: code.value } }); setSession(session.token, r.user); toast('Email verified ✓', 'ok'); done(); }
+    catch (e) { b.disabled = false; err(e.message); }
+  };
+  code.addEventListener('input', () => { if (code.value.replace(/\D/g, '').length === 6) submit(box.querySelector('[data-v=ok]')); });
+  box.onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; if (b.dataset.v === 'ok') submit(b); if (b.dataset.v === 'resend') send(); if (b.dataset.v === 'later') { if (sheetEl) closeSheet(); else render(); } };
+}
+function resetPanel(root, done, email = '') {
+  const box = root.classList?.contains('sheet-bg') ? root.querySelector('.sheet') : root.querySelector('.auth') || root;
+  const keep = box.querySelector('.x');
+  box.innerHTML = `${keep ? keep.outerHTML : ''}<h1>🔑 Reset your password</h1><p class="muted">We'll email you a 6-digit code.</p>
+    <div class="field"><label for="r-e">Email</label><input class="inp" id="r-e" type="email" autocomplete="email" value="${esc(email)}"></div>
+    <div id="r-step2" hidden><div class="field"><label for="r-c">Code from the email</label>${codeInput('r-c')}</div><div class="field"><label for="r-p">New password</label><input class="inp" id="r-p" type="password" autocomplete="new-password" minlength="8"><small>At least 8 characters.</small></div></div>
+    <p class="err" id="r-err" hidden></p><button class="btn primary wide" data-r="send">Send code</button>`;
+  const err = (m) => { const e = box.querySelector('#r-err'); e.hidden = !m; e.textContent = m || ''; };
+  box.onclick = async (e) => {
+    const b = e.target.closest('[data-r]'); if (!b) return; err(''); b.disabled = true;
+    try {
+      if (b.dataset.r === 'send') { await api('/api/auth/reset/send', { method: 'POST', body: { email: box.querySelector('#r-e').value } }); box.querySelector('#r-step2').hidden = false; b.dataset.r = 'save'; b.textContent = 'Save new password'; toast('If that email has an account, a code is on its way', 'ok'); }
+      else { const r = await api('/api/auth/reset', { method: 'POST', body: { email: box.querySelector('#r-e').value, code: box.querySelector('#r-c').value, password: box.querySelector('#r-p').value } }); setSession(r.token, r.user); refreshCounts(); toast('Password changed. You are signed in.', 'ok'); done(); }
+    } catch (ex) { err(ex.message); }
+    b.disabled = false;
+  };
+}
+// Google sign-in with Firebase: the SDK loads only when someone taps the button (keeps the app fast).
+const FB_VER = '10.14.1';
+let fbAuth = null;
+async function firebaseAuth() {
+  if (fbAuth) return fbAuth;
+  const f = S().firebase; const base = `https://www.gstatic.com/firebasejs/${FB_VER}/`;
+  const appMod = await import(/* external */ base + 'firebase-app.js'); const authMod = await import(/* external */ base + 'firebase-auth.js');
+  const app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp({ apiKey: f.apiKey, authDomain: f.authDomain, projectId: f.projectId, appId: f.appId });
+  fbAuth = { auth: authMod.getAuth(app), m: authMod }; return fbAuth;
+}
+async function finishGoogle(idToken, after) {
+  const r = await api('/api/auth/google', { method: 'POST', body: { idToken, country: R.cc } });
+  setSession(r.token, r.user); refreshCounts(); toast(`Welcome, ${r.user.name}!`, 'ok'); after && after();
+}
+async function googleSignIn(btn, after) {
+  const label = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spin"></span> Opening Google…';
+  try {
+    const native = window.Capacitor?.isNativePlatform?.() && window.Capacitor?.Plugins?.FirebaseAuthentication;
+    if (native) { // Android app: native Google sign-in (Google blocks sign-in pages inside app web views)
+      await native.signInWithGoogle(); const t = await native.getIdToken(); await finishGoogle(t.token, after); return;
+    }
+    if (window.Capacitor?.isNativePlatform?.()) throw new Error('Google sign-in needs the app update. Please use email for now.');
+    const { auth, m } = await firebaseAuth(); const provider = new m.GoogleAuthProvider(); provider.setCustomParameters({ prompt: 'select_account' });
+    let cred;
+    try { cred = await m.signInWithPopup(auth, provider); }
+    catch (e) {
+      if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') { sessionStorage.setItem('nearby.googleRedirect', location.hash || '#/'); await m.signInWithRedirect(auth, provider); return; }
+      throw e;
+    }
+    await finishGoogle(await cred.user.getIdToken(), after);
+  } catch (e) {
+    const c = e.code || '';
+    if (c !== 'auth/popup-closed-by-user' && c !== 'auth/cancelled-popup-request') toast(c === 'auth/unauthorized-domain' ? 'Google sign-in is not allowed on this website yet (add it in Firebase → Authentication → Settings → Authorized domains).' : e.message || 'Google sign-in failed.', 'bad');
+  } finally { btn.disabled = false; btn.innerHTML = label; }
+}
+// Coming back from a Google redirect sign-in (when pop-ups were blocked).
+async function googleRedirectResult() {
+  if (!sessionStorage.getItem('nearby.googleRedirect')) return;
+  const back = sessionStorage.getItem('nearby.googleRedirect'); sessionStorage.removeItem('nearby.googleRedirect');
+  try { const { auth, m } = await firebaseAuth(); const res = await m.getRedirectResult(auth); if (res?.user) await finishGoogle(await res.user.getIdToken(), () => { location.hash = back; render(); }); } catch (e) { toast(e.message || 'Google sign-in failed.', 'bad'); }
+}
+/** Runs next() once the user is signed in and (if required) has a verified email. */
+function whenVerified(title, next) {
+  if (!signedIn()) { authSheet(title, () => whenVerified(title, next)); return; }
+  if (!needsVerify()) { next(); return; }
+  const el = sheet('<div></div>'); verifyPanel(el, () => { closeSheet(true); next(); if (!sheetEl && sheetGuard) { sheetGuard = false; skipPop = true; history.back(); } }, {});
+}
+
 function authSheet(title, done) {
   const open = (mode) => {
     const f = authForm(mode, title, () => {
@@ -522,6 +616,7 @@ function tzOptions(sel) {
 const EMPTY_HOURS = () => Object.fromEntries(DAYS.map((d) => [d, d === 'sun' ? [] : [['09:00', '21:00']]]));
 async function viewAdd(editId, claimId) {
   if (!signedIn()) { authPage('Sign in to list your business', () => render(), S().features.signups ? 'register' : 'login'); return; }
+  if (needsVerify()) { view.innerHTML = '<div class="wrap"><div class="auth"></div></div>'; verifyPanel(view, () => render(), {}); return; }
   if (!editId && !S().features.listings && !isAdminUser()) { view.innerHTML = `<div class="wrap"><div class="empty"><span class="big">⏸</span><b>Adding new listings is paused</b><p>Please check back soon.</p><a class="btn" href="#/">Explore</a></div></div>`; return; }
   const maxPhotos = S().limits.maxPhotos || 6;
   let W;
@@ -722,10 +817,12 @@ async function viewMe() {
   const u = session.user;
   view.innerHTML = `<div class="wrap" style="max-width:760px">
     <div class="me-head"><span class="avatar">${esc(u.name[0] || '?').toUpperCase()}</span><div style="flex:1;min-width:0"><h1 style="font-size:20px">${esc(u.name)}</h1><small class="muted">${esc(u.email)}</small></div><button class="btn sm" data-edit>Edit</button></div>
+    ${needsVerify() ? `<div class="box vbanner"><span style="flex:1"><b>📧 Verify your email</b><br><small class="muted">Needed to list a business, post requests and write reviews.</small></span><button class="btn sm primary" data-verify>Verify</button></div>` : ''}
     <div class="section"><h2>My listings</h2><a href="#/add">+ Add</a></div>
     <div class="list mine" id="mine">${skeleton(2)}</div>
-    <div class="box menu" style="margin-top:18px">${S().features.requests ? '<a href="#/requests">📣 My requests <small class="cnt" data-cnt="replies"></small></a><a href="#/requests?tab=jobs">🧰 Jobs near me <small class="cnt" data-cnt="jobs"></small></a>' : ''}<a href="#/help">✨ Get help with a problem</a><a href="#/saved">🔖 Saved places</a><button data-appearance>🌓 Appearance <small class="muted">${{ auto: 'Automatic', light: 'Light', dark: 'Dark' }[theme()]}</small></button><button data-country>${R.cc ? R.flag : '🌍'} Country & units <small class="muted">${R.cc ? esc(R.name) : 'Not set'} · ${useMiles() ? 'miles' : 'km'}</small></button>${isAdminUser() ? '<a href="#/admin" style="color:var(--brand-d);font-weight:800">🛠 Admin panel</a>' : ''}<a href="#/about">ℹ️ About ${esc(appName())}</a><a href="#/privacy">🔒 Privacy policy</a><a href="#/terms">📄 Terms of use</a><button data-out>↩ Sign out</button><button data-del style="color:var(--danger)">🗑 Delete my account</button></div></div>`;
+    <div class="box menu" style="margin-top:18px">${S().features.requests ? '<a href="#/requests">📣 My requests <small class="cnt" data-cnt="replies"></small></a><a href="#/requests?tab=jobs">🧰 Jobs near me <small class="cnt" data-cnt="jobs"></small></a>' : ''}<a href="#/help">✨ Get help with a problem</a><a href="#/saved">🔖 Saved places</a><button data-appearance>🌓 Appearance <small class="muted">${{ auto: 'Automatic', light: 'Light', dark: 'Dark' }[theme()]}</small></button><button data-country>${R.cc ? R.flag : '🌍'} Country & units <small class="muted">${R.cc ? esc(R.name) : 'Not set'} · ${useMiles() ? 'miles' : 'km'}</small></button><a href="#/about">ℹ️ About ${esc(appName())}</a><a href="#/privacy">🔒 Privacy policy</a><a href="#/terms">📄 Terms of use</a><button data-out>↩ Sign out</button><button data-del style="color:var(--danger)">🗑 Delete my account</button></div></div>`;
   $('[data-country]').onclick = () => countrySheet();
+  const vb = $('[data-verify]'); if (vb) vb.onclick = () => whenVerified('', () => viewMe());
   $('[data-appearance]').onclick = () => { const t = THEMES[(THEMES.indexOf(theme()) + 1) % 3]; try { localStorage.setItem('nearby.theme', t); } catch (e) { /* private mode */ } applyTheme(); const sm = $('[data-appearance] small'); if (sm) sm.textContent = { auto: 'Automatic', light: 'Light', dark: 'Dark' }[t]; };
   refreshCounts(); paintCounts();
   $('[data-out]').onclick = async () => { try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { /* signing out locally anyway */ } setSession(null, null); toast('Signed out'); render(); };
@@ -866,7 +963,7 @@ function showHelpResult(r) {
 
 // ---------------- requests: post a problem, nearby pros reply ----------------
 function requestSheet(pre = {}) {
-  if (!signedIn()) { authSheet('Sign in to ask nearby pros', () => requestSheet(pre)); return; }
+  if (!signedIn() || needsVerify()) { whenVerified('Sign in to ask nearby pros', () => requestSheet(pre)); return; }
   if (!hasLoc()) { toast('Choose your area first', 'bad'); locationSheet(false); return; }
   let urgency = pre.urgency || 'normal'; let photo = pre.photo || null;
   const el = sheet(`<h2>📣 Ask nearby pros</h2><p class="muted">Pros near ${esc(loc.label || 'you')} who offer this service will see it and reply. Your phone number is not shown; you choose whom to contact.</p>
@@ -927,7 +1024,7 @@ async function viewRequests() {
         const b = e.target.closest('[data-reply]'); if (!b) return; const card = b.closest('[data-id]');
         b.disabled = true;
         try { await api(`/api/requests/${card.dataset.id}/replies`, { method: 'POST', body: { business_id: card.dataset.biz, message: $('[data-msg]', card).value, price: $('[data-price]', card).value } }); toast('Reply sent', 'ok'); viewRequests(); refreshCounts(); }
-        catch (ex) { toast(ex.message, 'bad'); b.disabled = false; }
+        catch (ex) { b.disabled = false; if (ex.code === 'verify_email') { session.user.emailVerified = false; whenVerified('', () => viewRequests()); } else toast(ex.message, 'bad'); }
       };
     }
   } catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
@@ -975,7 +1072,7 @@ function render() {
   $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === nav));
   window.scrollTo(0, 0);
   try {
-    if (parts[0] === 'admin') { viewAdmin({ view, esc, toast, sheet, closeSheet, api, session, render, authPage, setConfig, cfg, catName, ICON }); document.title = `Admin · ${appName()}`; return; }
+    if (parts[0] === 'admin') { location.replace('/admin/'); return; } // the admin panel is a separate page
     if (S().maintenance.on && !isAdminUser() && parts[0] !== 'me') { view.innerHTML = `<div class="wrap"><div class="empty" style="margin-top:40px"><span class="big">🛠️</span><b>We'll be right back</b><p>${esc(S().maintenance.text)}</p></div></div>`; return; }
     if (!parts[0]) viewHome();
     else if (parts[0] === 'c') viewResults({ cat: parts[1], params });
@@ -1005,6 +1102,7 @@ if (!prefs.countrySource || prefs.countrySource === 'guess') {
   if (base) fetch(base + '/api/where', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {})).then((j) => { if (j.country && (!prefs.countrySource || prefs.countrySource === 'guess') && setCountry(j.country, 'guess')) render(); }).catch(() => {});
 }
 updateLocLabel();
+googleRedirectResult();
 refreshCounts(); setInterval(() => { if (document.visibilityState === 'visible') refreshCounts(); }, 120000);
 loadConfig(() => { if (!location.hash.startsWith('#/admin') && !location.hash.startsWith('#/add') && !location.hash.startsWith('#/edit')) render(); });
 if (!API) console.warn('NB_API not set: build with API_URL to connect to the server.');

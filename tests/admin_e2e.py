@@ -28,7 +28,7 @@ with sync_playwright() as p:
         c, v = ctx(400, 860); v.goto(URL + path); return c, v
 
     c, pg = ctx()
-    pg.goto(URL + '#/admin')
+    pg.goto(URL + 'admin/')
     check(wait_for(pg, "!!document.querySelector('#adf')"), 'admin page asks for sign-in')
     pg.fill('#ad-e', ADMIN_EMAIL); pg.fill('#ad-p', 'wrong-password'); pg.click('#adf button')
     check(wait_for(pg, "!document.querySelector('#ad-err').hidden"), 'wrong admin password rejected')
@@ -38,13 +38,13 @@ with sync_playwright() as p:
     pg.screenshot(path=f'{SHOTS}/a1-dashboard.png')
 
     # branding + banner
-    pg.goto(URL + '#/admin/app'); wait_for(pg, "!!document.querySelector('[data-k=appName]')")
+    pg.goto(URL + 'admin/#/app'); wait_for(pg, "!!document.querySelector('[data-k=appName]')")
     pg.fill('[data-k=appName]', 'Nearby Test'); pg.fill('[data-k=heroTitle]', 'Get help'); pg.fill('[data-k=heroHighlight]', 'fast')
     pg.evaluate("const i=document.querySelector('[data-k=brandColor]'); i.value='#6a1b9a'; i.dispatchEvent(new Event('input'))")
     pg.click('[data-k="banner.on"]'); pg.fill('[data-k="banner.text"]', 'Welcome to our new app!')
     pg.fill('[data-k="map.tileUrl"]', 'https://tiles.example.com/{z}/{x}/{y}.png?key=test'); pg.fill('[data-k="map.attribution"]', '© Example Maps')
     pg.click('[data-save]'); check(wait_for(pg, "document.querySelector('#toasts').innerText.includes('Saved')"), 'branding saved')
-    check(wait_for(pg, "document.querySelector('.brand b').textContent === 'Nearby Test'"), 'admin sees the new name at once')
+    check(wait_for(pg, "document.querySelector('[data-appname]').textContent === 'Nearby Test'"), 'admin sees the new name at once')
     pg.screenshot(path=f'{SHOTS}/a2-branding.png')
     vc, v = visitor()
     check(wait_for(v, "document.querySelector('.brand b').textContent === 'Nearby Test'"), 'new visitor (or Android app) gets the new name')
@@ -55,7 +55,7 @@ with sync_playwright() as p:
     v.screenshot(path=f'{SHOTS}/a3-visitor-branded.png'); vc.close()
 
     # categories
-    pg.goto(URL + '#/admin/cats'); wait_for(pg, "!!document.querySelector('#nc-name')")
+    pg.goto(URL + 'admin/#/cats'); wait_for(pg, "!!document.querySelector('#nc-name')")
     pg.fill('#nc-icon', '🔆'); pg.fill('#nc-name', 'Solar panel cleaning'); pg.select_option('#nc-group', 'home'); pg.check('#nc-mobile'); pg.fill('#nc-words', 'panel wash, solar clean')
     pg.click('#nc-add'); check(wait_for(pg, "!!document.querySelector('.catrow[data-id=solar-panel-cleaning]')"), 'custom category added')
     pg.fill('.catrow[data-id=mason] [data-f=name]', 'Builder'); pg.check('.catrow[data-id=parking] [data-f=hidden]')
@@ -69,7 +69,7 @@ with sync_playwright() as p:
     vc.close()
 
     # AI keys
-    pg.goto(URL + '#/admin/ai'); wait_for(pg, "!!document.querySelector('#ai-p')")
+    pg.goto(URL + 'admin/#/ai'); wait_for(pg, "!!document.querySelector('#ai-p')")
     pg.select_option('#ai-p', 'custom'); pg.fill('#ai-m', 'test-model'); pg.fill('#ai-b', AI_BASE); pg.fill('#ai-k', 'sk-test-1234567890'); pg.fill('#ai-l', 'Test provider')
     pg.click('#ai-add'); check(wait_for(pg, "document.querySelectorAll('#ai-list .adcard').length === 1 && document.querySelector('#ai-list').innerText.includes('7890')"), 'AI key added, only last 4 shown')
     check('sk-test-1234567890' not in pg.content(), 'full key never shown again')
@@ -93,7 +93,7 @@ with sync_playwright() as p:
     pg.evaluate("localStorage.removeItem('nearby.draft')")
 
     # listings + users
-    pg.goto(URL + '#/admin/listings'); wait_for(pg, "document.querySelectorAll('#lres .adcard').length >= 3")
+    pg.goto(URL + 'admin/#/listings'); wait_for(pg, "document.querySelectorAll('#lres .adcard').length >= 3")
     pg.fill('#lq', 'Ali Electric'); pg.click('#lgo'); wait_for(pg, "document.querySelectorAll('#lres .adcard').length === 1")
     pg.click('#lres [data-act=verify]'); check(wait_for(pg, "!!document.querySelector('#lres .verified')"), 'admin verifies a listing')
     pg.click('#lres [data-act=edit]'); wait_for(pg, "!!document.querySelector('#e-n')"); pg.fill('#e-n', 'Ali Electric Works & Solar'); pg.click('[data-a=save]')
@@ -102,38 +102,38 @@ with sync_playwright() as p:
     vc, v = visitor('#/c/electrician')
     check(wait_for(v, "[...document.querySelectorAll('#res .card h3')].some(h => h.textContent.includes('Ali Electric Works & Solar') && h.querySelector('.verified'))"), 'visitor sees the edited, verified listing')
     vc.close()
-    pg.goto(URL + '#/admin/users'); check(wait_for(pg, "document.querySelectorAll('#ures .adcard').length >= 2 && document.querySelector('#ures').innerText.includes('This is you')"), 'users list (own account protected)')
+    pg.goto(URL + 'admin/#/users'); check(wait_for(pg, "document.querySelectorAll('#ures .adcard').length >= 2 && document.querySelector('#ures').innerText.includes('This is you')"), 'users list (own account protected)')
     pg.click('#ures .adcard:has-text("Seed Owner") [data-act=ban]'); check(wait_for(pg, "document.querySelector('#ures').innerText.includes('Suspended')"), 'suspend a user')
     pg.click('#ures .adcard:has-text("Seed Owner") [data-act=ban]'); wait_for(pg, "!document.querySelector('#ures').innerText.includes('Suspended')")
-    pg.goto(URL + '#/admin/listings'); wait_for(pg, "document.querySelectorAll('#lres .adcard').length >= 3")
+    pg.goto(URL + 'admin/#/listings'); wait_for(pg, "document.querySelectorAll('#lres .adcard').length >= 3")
     for i in range(pg.locator('#lres [data-act=active]').count()): pg.locator('#lres [data-act=active]').first.click(); pg.wait_for_timeout(400)
 
     # pages + maintenance
-    pg.goto(URL + '#/admin/pages'); wait_for(pg, "!!document.querySelector('[data-k=\"pages.about\"]')")
+    pg.goto(URL + 'admin/#/pages'); wait_for(pg, "!!document.querySelector('[data-k=\"pages.about\"]')")
     pg.fill('[data-k="pages.about"]', '# About our team\nWe help people find **local help**.\n- Fast\n- Free'); pg.click('[data-save]'); wait_for(pg, "document.querySelector('#toasts').innerText.includes('Saved')")
     vc, v = visitor('#/about')
     check(wait_for(v, "document.querySelector('.page h1') && [...document.querySelectorAll('.page h1')].some(h => h.textContent === 'About our team') && document.querySelectorAll('.page li').length === 2"), 'custom About page shown')
     vc.close()
-    pg.goto(URL + '#/admin/app'); wait_for(pg, "!!document.querySelector('[data-k=\"maintenance.on\"]')")
+    pg.goto(URL + 'admin/#/app'); wait_for(pg, "!!document.querySelector('[data-k=\"maintenance.on\"]')")
     pg.click('[data-k="maintenance.on"]'); pg.fill('[data-k="maintenance.text"]', 'Back in 10 minutes'); pg.click('[data-save]'); wait_for(pg, "document.querySelector('#toasts').innerText.includes('Saved')")
     vc, v = visitor()
     check(wait_for(v, "document.body.innerText.includes('Back in 10 minutes')"), 'maintenance message for visitors')
     vc.close()
-    pg.goto(URL + '#/admin/dash'); check(wait_for(pg, "document.querySelectorAll('.tile').length >= 8"), 'admin still works during maintenance')
-    pg.goto(URL + '#/admin/advanced'); wait_for(pg, "!!document.querySelector('#js')")
+    pg.goto(URL + 'admin/#/dash'); check(wait_for(pg, "document.querySelectorAll('.tile').length >= 8"), 'admin still works during maintenance')
+    pg.goto(URL + 'admin/#/advanced'); wait_for(pg, "!!document.querySelector('#js')")
     check('"appName": "Nearby Test"' in pg.input_value('#js'), 'advanced JSON shows every setting')
     pg.click('#js-reset'); pg.click('[data-a=yes]'); check(wait_for(pg, "document.querySelector('#js').value.includes('\"appName\": \"Nearby\"')"), 'reset to defaults')
-    pg.goto(URL + '#/admin/security'); check(wait_for(pg, "document.querySelector('.adbody').innerText.includes('settings.update')"), 'admin activity log')
-    pg.goto(URL + '#/admin/ai'); wait_for(pg, "!!document.querySelector('#ai-list [data-act=delete]')"); pg.click('#ai-list [data-act=delete]'); pg.click('[data-a=yes]')
+    pg.goto(URL + 'admin/#/security'); check(wait_for(pg, "document.querySelector('.adbody').innerText.includes('settings.update')"), 'admin activity log')
+    pg.goto(URL + 'admin/#/ai'); wait_for(pg, "!!document.querySelector('#ai-list [data-act=delete]')"); pg.click('#ai-list [data-act=delete]'); pg.click('[data-a=yes]')
     check(wait_for(pg, "document.querySelectorAll('#ai-list .adcard').length === 0"), 'AI key removed')
     c.close()
 
     # responsive admin
     for (w, h, tag) in [(360, 740, 'phone'), (768, 1024, 'tablet'), (1366, 768, 'laptop')]:
-        c, q = ctx(w, h); q.goto(URL + '#/admin'); wait_for(q, "!!document.querySelector('#adf')"); q.fill('#ad-e', ADMIN_EMAIL); q.fill('#ad-p', ADMIN_PASSWORD); q.click('#adf button')
+        c, q = ctx(w, h); q.goto(URL + 'admin/'); wait_for(q, "!!document.querySelector('#adf')"); q.fill('#ad-e', ADMIN_EMAIL); q.fill('#ad-p', ADMIN_PASSWORD); q.click('#adf button')
         wait_for(q, "document.querySelectorAll('.tile').length >= 8")
         for t in ['dash', 'cats', 'listings', 'ai']:
-            q.goto(URL + '#/admin/' + t); q.wait_for_timeout(700)
+            q.goto(URL + 'admin/#/' + t); q.wait_for_timeout(700)
             check(q.evaluate("document.scrollingElement.scrollWidth <= innerWidth + 1"), f'{tag} {t}: fits the width')
         q.screenshot(path=f'{SHOTS}/a-{tag}.png'); c.close()
     check(not errors, 'no page errors: ' + '; '.join(errors[:3]))

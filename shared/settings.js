@@ -13,13 +13,15 @@ export const DEFAULT_SETTINGS = {
   whatsappGreeting: 'Hello! I found {name} on {app}.',
   banner: { on: false, text: '', link: '', tone: 'info' },
   maintenance: { on: false, text: 'We are improving the app. Please check back soon.' },
-  features: { signups: true, listings: true, reviews: true, mapListings: true, aiSearch: true, aiWrite: true, aiPhotos: true, requests: true, availableNow: true },
+  features: { googleSignIn: true, emailVerification: true, signups: true, listings: true, reviews: true, mapListings: true, aiSearch: true, aiWrite: true, aiPhotos: true, requests: true, availableNow: true },
   limits: { maxPhotos: 6, maxListingsPerUser: 20, autoHideReports: 5, aiSearchesPerHour: 30, requestsPerDay: 5, requestRadiusKm: 15 },
   popular: [], // empty = automatic per region
   categories: { overrides: {}, custom: [] }, // overrides: { id: { name, icon, hidden } }
   pages: { about: '', privacy: '', terms: '' }, // empty = built-in text
   ai: { instructions: '' }, // extra instructions added to every AI request
   map: { tileUrl: '', attribution: '' }, // empty = the build's TILE_URL, or OpenStreetMap
+  // Firebase web app settings for Google sign-in (these values are public by design).
+  firebase: { apiKey: 'AIzaSyCaC9e3v_idgU-3VOrS1kXY0LJCw-64QDw', authDomain: 'nearby-fdffb.firebaseapp.com', projectId: 'nearby-fdffb', appId: '1:202186714147:web:c218232706053ae0f99596' },
 };
 
 const str = (v, max, d = '') => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').slice(0, max) : d);
@@ -52,6 +54,8 @@ export function cleanSettings(input, base = DEFAULT_SETTINGS, knownCategoryIds =
     categories: { overrides: {}, custom: [] },
     pages: { about: str(sub('pages').about, 20000, b.pages.about), privacy: str(sub('pages').privacy, 20000, b.pages.privacy), terms: str(sub('pages').terms, 20000, b.pages.terms) },
     ai: { instructions: str(sub('ai').instructions, 2000, b.ai.instructions) },
+    firebase: (() => { const f = sub('firebase'); const bf = b.firebase || DEFAULT_SETTINGS.firebase; const v = (k, re) => { const x = f[k] !== undefined ? str(f[k], 200).trim() : bf[k]; return re.test(x) ? x : ''; };
+      return { apiKey: v('apiKey', /^[\w-]*$/), authDomain: v('authDomain', /^[a-z0-9.-]*$/i), projectId: v('projectId', /^[a-z0-9-]*$/), appId: v('appId', /^[\w:.-]*$/) }; })(),
     map: { tileUrl: sub('map').tileUrl !== undefined ? tileUrl(sub('map').tileUrl) : (b.map || DEFAULT_SETTINGS.map).tileUrl, attribution: str(sub('map').attribution ?? (b.map || DEFAULT_SETTINGS.map).attribution, 200).replace(/[<>"]/g, '') },
   };
   for (const k of Object.keys(DEFAULT_SETTINGS.features)) out.features[k] = bool(sub('features')[k], b.features[k]);

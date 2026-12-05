@@ -9,6 +9,15 @@ ADMIN = (os.environ.get('ADMIN_EMAIL', 'admin@test.example'), os.environ.get('AD
 AI_BASE = os.environ.get('AI_BASE', 'http://127.0.0.1:8199/ai')
 SHOTS = os.environ.get('SHOTS', '/tmp/q-shots'); os.makedirs(SHOTS, exist_ok=True)
 GEO = {'latitude': 33.6250, 'longitude': 73.1100}
+def mail_code(to):
+    import urllib.request, json as _j
+    for _ in range(20):
+        try:
+            m = _j.loads(urllib.request.urlopen('http://127.0.0.1:8199/mail/last?to=' + to).read())
+            if m.get('code'): return m['code']
+        except Exception: pass
+        import time as _t; _t.sleep(0.3)
+    return None
 passed = 0; failed = []
 def check(c, m):
     global passed
@@ -67,7 +76,12 @@ with sync_playwright() as p:
     wait_for(v, "!!document.querySelector('#ai-r a[href^=\"#/c/electrician\"]')")
     v.click('#ai-r [data-post]'); wait_for(v, "!!document.querySelector('#authf')")
     import time
-    v.fill('#a-n', 'Hina'); v.fill('#a-e', f'hina{int(time.time())}@example.com'); v.fill('#a-p', 'password123'); v.click('#authf button[type=submit]')
+    hina_email = f'hina{int(time.time())}@example.com'
+    check(v.locator('.sheet [data-google]').count() == 1, '"Continue with Google" shown')
+    v.fill('#a-n', 'Hina'); v.fill('#a-e', hina_email); v.fill('#a-p', 'password123'); v.click('#authf button[type=submit]')
+    check(wait_for(v, "!!document.querySelector('.sheet #v-code')"), 'verify-email step in the sheet')
+    v.fill('#v-code', '000000'); check(wait_for(v, "!document.querySelector('#v-err').hidden"), 'wrong code shows an error')
+    v.fill('#v-code', mail_code(hina_email) or '')
     check(wait_for(v, "!!document.querySelector('#rq-c') && document.querySelector('#rq-c').value === 'electrician' && document.querySelector('#rq-t').value === 'Sparking socket'"), 'request form prefilled (category, title)')
     v.set_input_files('#rq-f', files=[{'name': 'socket.png', 'mimeType': 'image/png', 'buffer': png()}])
     check(wait_for(v, "!!document.querySelector('#rq-ph img')"), 'photo added to the request')
@@ -127,8 +141,17 @@ with sync_playwright() as p:
     v.goto(URL + '#/help'); v.wait_for_timeout(500)
     check(v.evaluate("document.scrollingElement.scrollWidth <= innerWidth"), 'help page fits a phone')
     c.close()
+    # forgot password + no admin in the user app
+    c, v = ctx(); v.goto(URL + '#/me'); wait_for(v, "!!document.querySelector('#authf')")
+    check(v.locator('a[href*=admin]').count() == 0 and 'Admin panel' not in v.inner_text('body'), 'no admin link in the user app')
+    v.click('[data-mode=login]'); wait_for(v, "!!document.querySelector('[data-forgot]')"); v.click('[data-forgot]')
+    v.fill('#r-e', hina_email); v.click('[data-r=send]'); wait_for(v, "!document.querySelector('#r-step2').hidden")
+    import time as _t; _t.sleep(0.5); v.fill('#r-c', mail_code(hina_email) or ''); v.fill('#r-p', 'a-new-password-1'); v.click('[data-r=save]')
+    check(wait_for(v, "document.querySelector('#toasts').innerText.includes('Password changed')"), 'reset password with an email code')
+    v.goto(URL + '#/admin'); check(wait_for(v, "location.pathname.startsWith('/admin')"), '#/admin goes to the separate admin page')
+    c.close()
     # admin requests tab
-    c, a = ctx(1366, 900, session={'token': admin, 'user': {'role': 'admin', 'email': ADMIN[0], 'name': 'Admin', 'id': '0'}}); a.goto(URL + '#/admin/requests')
+    c, a = ctx(1366, 900, session={'token': admin, 'user': {'role': 'admin', 'email': ADMIN[0], 'name': 'Admin', 'id': '0'}}); a.goto(URL + 'admin/#/requests')
     check(wait_for(a, "document.querySelectorAll('.adcard').length >= 1"), 'admin sees requests')
     c.close()
     check(not errors, 'no page errors: ' + '; '.join(errors[:3]))

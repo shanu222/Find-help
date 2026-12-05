@@ -68,7 +68,7 @@ OVERPASS_URL=https://your-overpass-provider.example.com/api/interpreter
 ```
 
 ## Admin panel
-Open `https://YOUR-APP.vercel.app/#/admin` and sign in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`. (Signed in on the site with that account, Account → Admin panel also opens it.)
+Open `https://YOUR-APP.vercel.app/admin` (a separate page; the user app has no link to it, and the Android build leaves it out) and sign in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`. 
 
 | Section | What you can change |
 |---|---|
@@ -90,6 +90,17 @@ Open `https://YOUR-APP.vercel.app/#/admin` and sign in with `ADMIN_EMAIL` and `A
 **Photos:** tick **Reads photos** on keys whose model can see images (OpenAI, Claude, Gemini and OpenRouter are ticked by default). Photos are only sent to those keys; if none is set, the app uses the person's words and says so.
 
 **AI keys:** they're encrypted in the database with `AI_KEYS_SECRET`, used only by the server, and only the last 4 characters are ever shown. When at least one key is enabled (and the AI features are on), visitors see "✨ Describe your problem" on the home page and owners get "✨ Write it for me with AI" when adding a listing. If a provider fails, the next enabled key is used.
+
+## Email codes and Google sign-in
+**Emails (Resend).** Add to Railway:
+```
+RESEND_API_KEY=re_...
+MAIL_FROM=Nearby <nearby@sustainablesolution360.com>
+MAIL_REPLY_TO=shahnawaz@sustainablesolution360.com
+```
+Any address on a domain verified in Resend can send, so `nearby@sustainablesolution360.com` works with the already-verified `sustainablesolution360.com`; no new subdomain needed. With these set, new accounts get a 6-digit code to verify their email (needed before listing, posting requests, replying or reviewing), and "Forgot password?" sends a reset code. Without them, verification is skipped and reset is hidden.
+
+**Google sign-in (Firebase).** The Firebase web settings are already in Admin → Features & limits → Sign-in. In the Firebase console: Authentication → Sign-in method → enable **Google**; Authentication → Settings → **Authorized domains** → add your Vercel domain (and any custom domain). The server checks every Google token itself (signature, project, expiry), so no Firebase server key is needed. For the Android app see docs/ANDROID.md.
 
 ## Moderation
 - List reported listings:

@@ -11,8 +11,12 @@ Built by Resilience Technologies Labs.
 - **Home rails:** Available now, Featured (set by the admin), Top rated near you and Recently viewed.
 - **Dark mode:** automatic, or chosen in Account → Appearance.
 
+## Accounts
+- **Continue with Google** (Firebase Authentication; tokens verified on the server) or email and password.
+- **Email verification code** (6 digits, from `nearby@sustainablesolution360.com` through Resend) before listing, posting or reviewing; **Forgot password** by email code.
+
 ## Admin panel and AI
-- **Admin panel** at `/#/admin`: change the app name, colours, texts, announcement bar, maintenance mode, features, limits, categories, pages and every other setting; manage listings, users and reports; see stats. Changes reach the website and the Android app on their next start, with no new build.
+- **Admin panel** at `/admin` (its own page, not linked from the user app or included in the Android build): change the app name, colours, texts, announcement bar, maintenance mode, features, limits, categories, pages and every other setting; manage listings, users and reports; see stats. Changes reach the website and the Android app on their next start, with no new build.
 - **AI from any provider:** add or remove API keys for OpenAI, Anthropic (Claude), Google Gemini, Groq, Mistral, DeepSeek, xAI, OpenRouter, Together, Perplexity or any OpenAI-compatible service. Keys are encrypted and tried in priority order with automatic fallback.
 - **AI features:** "Describe your problem" finds the right categories (with Open now / Comes to you) in any language, and AI writes listing descriptions for owners.
 
@@ -82,11 +86,11 @@ When the app opens it works out the country (device language, then the visitor's
 npm install
 npm run build          # -> dist/  (set API_URL to your Railway URL)
 npm start              # API server (needs DATABASE_URL, TOKEN_PEPPER)
-npm test               # 137 server checks (needs PostgreSQL)
+npm test               # 162 server checks (needs PostgreSQL)
 node tests/seed.mjs    # demo listings in Pakistan and London for the browser test
-npm run test:e2e       # 89 browser checks (server + tests/mock-osm.mjs running)
-python3 tests/admin_e2e.py  # 46 admin panel checks
-python3 tests/features_e2e.py  # 28 checks: photo help, requests, available now, rails, dark mode
+npm run test:e2e       # 92 browser checks (server + tests/mock-osm.mjs running)
+python3 tests/admin_e2e.py  # 47 admin panel checks
+python3 tests/features_e2e.py  # 34 checks: sign-in, photo help, requests, available now, rails, dark mode
 python3 tests/responsive_audit.py  # every page on 11 screen sizes, 280px to 2560px and landscape
 ```
 

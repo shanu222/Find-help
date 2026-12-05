@@ -6,7 +6,13 @@ const admin = new pg.Client({ connectionString: BASE }); await admin.connect();
 await admin.query('DROP DATABASE IF EXISTS nearby_test'); await admin.query('CREATE DATABASE nearby_test'); await admin.end();
 
 // mock Overpass + Nominatim
-let overpassCalls = 0; const aiCalls = [];
+let overpassCalls = 0; const aiCalls = []; const mails = [];
+const crypto = await import('node:crypto');
+const { publicKey: gPub, privateKey: gPriv } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+const gJwk = { ...gPub.export({ format: 'jwk' }), kid: 'test-kid', alg: 'RS256', use: 'sig' };
+const b64u = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+const googleToken = (claims, { kid = 'test-kid', key = gPriv } = {}) => { const now = Math.floor(Date.now() / 1000); const h = b64u({ alg: 'RS256', kid, typ: 'JWT' }); const p = b64u({ iss: 'https://securetoken.google.com/nearby-fdffb', aud: 'nearby-fdffb', iat: now, exp: now + 3600, auth_time: now, sub: 'g-uid-1', email: 'zara@gmail.com', email_verified: true, name: 'Zara Khan', picture: 'https://lh3.googleusercontent.com/a/x', ...claims }); return `${h}.${p}.${crypto.sign('RSA-SHA256', Buffer.from(h + '.' + p), key).toString('base64url')}`; };
+const lastCode = (to) => { const m = [...mails].reverse().find((x) => x.to[0] === to); return m && /(\d{6})/.exec(m.text)[1]; };
 const mock = http.createServer((req, res) => {
   let body = ''; req.on('data', (c) => (body += c)); req.on('end', () => {
     res.setHeader('content-type', 'application/json');
@@ -19,6 +25,8 @@ const mock = http.createServer((req, res) => {
     if (req.url.startsWith('/ai/bad/')) { res.statusCode = 500; return res.end(JSON.stringify({ error: { message: 'provider down' } })); }
     if (req.url.startsWith('/ai/anthropic/messages')) { aiCalls.push(['anthropic', req.headers['x-api-key'], JSON.parse(body)]); return res.end(JSON.stringify({ content: [{ type: 'text', text: 'Hello from Claude.' }] })); }
     if (req.url.includes(':generateContent')) { aiCalls.push(['gemini', req.headers['x-goog-api-key'], JSON.parse(body)]); return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Hello from Gemini.' }] } }] })); }
+    if (req.url.startsWith('/emails')) { mails.push({ ...JSON.parse(body), auth: req.headers.authorization }); return res.end('{"id":"m1"}'); }
+    if (req.url.startsWith('/jwk')) { res.setHeader('cache-control', 'public, max-age=3600'); return res.end(JSON.stringify({ keys: [gJwk] })); }
     if (req.url.startsWith('/search')) return res.end(JSON.stringify([{ display_name: 'Rawal Enclave, Islamabad', lat: '33.62', lon: '73.11', address: { city: 'Islamabad', country_code: 'pk' } }]));
     if (req.url.startsWith('/reverse')) return res.end(JSON.stringify({ display_name: 'Street 5, Rawal Enclave, Islamabad', address: { suburb: 'Rawal Enclave', city: 'Islamabad', country_code: 'pk' } }));
     res.statusCode = 404; res.end('{}');
@@ -26,7 +34,7 @@ const mock = http.createServer((req, res) => {
 });
 await new Promise((r) => mock.listen(0, r));
 const mp = mock.address().port;
-Object.assign(process.env, { DATABASE_URL: BASE.replace(/\/[^/]*$/, '/nearby_test'), TOKEN_PEPPER: 'test-pepper-0123456789-abcdefgh', ALLOWED_ORIGINS: 'https://nearby.example.com', ADMIN_KEY: 'admin-secret-key', OVERPASS_URL: `http://127.0.0.1:${mp}/interpreter`, NOMINATIM_URL: `http://127.0.0.1:${mp}`, NODE_ENV: 'test', ADMIN_EMAIL: 'Boss@Example.com', ADMIN_PASSWORD: 'Admin-pass-123' });
+Object.assign(process.env, { DATABASE_URL: BASE.replace(/\/[^/]*$/, '/nearby_test'), TOKEN_PEPPER: 'test-pepper-0123456789-abcdefgh', ALLOWED_ORIGINS: 'https://nearby.example.com', ADMIN_KEY: 'admin-secret-key', OVERPASS_URL: `http://127.0.0.1:${mp}/interpreter`, NOMINATIM_URL: `http://127.0.0.1:${mp}`, NODE_ENV: 'test', ADMIN_EMAIL: 'Boss@Example.com', ADMIN_PASSWORD: 'Admin-pass-123', RESEND_API_KEY: 're_test_key', MAIL_FROM: 'Nearby <nearby@sustainablesolution360.com>', RESEND_URL: `http://127.0.0.1:${mp}/emails`, FIREBASE_KEYS_URL: `http://127.0.0.1:${mp}/jwk` });
 const db = await import('../server/db.js'); const { createServer, ensureAdmin } = await import('../server/index.js');
 db.connect(); await db.migrate(); await db.migrate(); await ensureAdmin(); await ensureAdmin();
 const server = createServer(); await new Promise((r) => server.listen(0, r));
@@ -50,6 +58,15 @@ r = await api('/api/auth/register', { method: 'POST', body: { name: 'Bob', email
 r = await api('/api/auth/login', { method: 'POST', body: { email: 'ahmed@example.com', password: 'wrongpass' } }); ok(r.status === 401, 'wrong password');
 r = await api('/api/auth/login', { method: 'POST', body: { email: 'AHMED@example.com', password: 'secret123' } }); ok(r.status === 200 && r.body.token, 'login');
 r = await api('/api/auth/register', { method: 'POST', body: { name: 'Sana', email: 'sana@x.com', password: 'password99' } }); let T2 = r.body.token;
+// email verification codes
+ok(mails.length === 2 && mails[0].from === 'Nearby <nearby@sustainablesolution360.com>' && mails[0].auth === 'Bearer re_test_key' && /^\d{6} is your Nearby verification code$/.test(mails[0].subject), 'verification code emailed from nearby@sustainablesolution360.com');
+r = await api('/api/config'); ok(r.body.auth.verify && r.body.auth.google && r.body.auth.reset, 'config: verification, Google and reset on');
+r = await api('/api/me', { token: T1 }); ok(r.body.user.emailVerified === false, 'new account starts unverified');
+r = await api('/api/uploads', { method: 'POST', raw: Buffer.alloc(200), token: T1 }); ok(r.status === 403 && r.body.error === 'verify_email', 'unverified users cannot upload or post');
+r = await api('/api/auth/verify', { method: 'POST', token: T1, body: { code: '000000' === lastCode('ahmed@example.com') ? '111111' : '000000' } }); ok(r.status === 400 && r.body.error === 'bad_code', 'wrong code rejected');
+r = await api('/api/auth/verify/send', { method: 'POST', token: T1 }); ok(r.body.ok && mails.length === 3, 'resend a code');
+r = await api('/api/auth/verify', { method: 'POST', token: T1, body: { code: lastCode('ahmed@example.com') } }); ok(r.body.user && r.body.user.emailVerified, 'correct code verifies the email');
+r = await api('/api/auth/verify', { method: 'POST', token: T2, body: { code: lastCode('sana@x.com') } }); ok(r.body.user.emailVerified, 'second user verified');
 r = await api('/api/me', { token: T1 }); ok(r.body.user.name === 'Ahmed', 'me');
 r = await api('/api/me'); ok(r.status === 401, 'me needs sign in');
 
@@ -248,6 +265,27 @@ r = await api('/api/admin/password', { method: 'POST', token: TA, body: { curren
 r = await api('/api/auth/login', { method: 'POST', body: { email: 'boss@example.com', password: 'New-admin-pass-456' } }); ok(r.status === 200, 'new admin password works');
 await ensureAdmin(); r = await api('/api/auth/login', { method: 'POST', body: { email: 'boss@example.com', password: 'New-admin-pass-456' } }); ok(r.status === 200, 'restart does not reset the changed password');
 r = await api('/api/admin/audit', { token: TA }); ok(r.body.results.some((a) => a.action === 'ai.add' && a.email === 'boss@example.com'), 'admin actions are logged');
+
+// password reset by email code
+let n0 = mails.length;
+r = await api('/api/auth/reset/send', { method: 'POST', body: { email: 'nobody@example.com' } }); ok(r.body.ok && mails.length === n0, 'reset: same answer for unknown emails, no email sent');
+r = await api('/api/auth/reset/send', { method: 'POST', body: { email: 'sana@x.com' } }); ok(r.body.ok && mails.length === n0 + 1 && mails.at(-1).subject.includes('password reset'), 'reset code emailed');
+for (let i = 0; i < 5; i++) await api('/api/auth/reset', { method: 'POST', body: { email: 'sana@x.com', code: '999999' === lastCode('sana@x.com') ? '888888' : '999999', password: 'brand-new-pass' } });
+r = await api('/api/auth/reset', { method: 'POST', body: { email: 'sana@x.com', code: lastCode('sana@x.com'), password: 'brand-new-pass' } }); ok(r.status === 400 && r.body.error === 'code_locked', 'code locked after 5 wrong tries');
+await api('/api/auth/reset/send', { method: 'POST', body: { email: 'sana@x.com' } });
+r = await api('/api/auth/reset', { method: 'POST', body: { email: 'sana@x.com', code: lastCode('sana@x.com'), password: 'brand-new-pass' } }); ok(r.status === 200 && r.body.token, 'password reset with the code');
+r = await api('/api/me', { token: T2 }); ok(r.status === 401, 'reset signs out old sessions'); T2 = (await api('/api/auth/login', { method: 'POST', body: { email: 'sana@x.com', password: 'brand-new-pass' } })).body.token; ok(!!T2, 'new password works');
+// Google sign-in (Firebase ID token)
+r = await api('/api/auth/google', { method: 'POST', body: { idToken: googleToken({}), country: 'PK' } }); ok(r.status === 200 && r.body.user.email === 'zara@gmail.com' && r.body.user.google && r.body.user.emailVerified && r.body.user.name === 'Zara Khan', 'Google sign-in creates a verified account');
+const TG = r.body.token;
+r = await api('/api/auth/google', { method: 'POST', body: { idToken: googleToken({}) } }); ok(r.status === 200 && r.body.user.id === (await api('/api/me', { token: TG })).body.user.id, 'Google sign-in again: same account');
+r = await api('/api/auth/google', { method: 'POST', body: { idToken: googleToken({ sub: 'g-uid-ahmed', email: 'ahmed@example.com', name: 'Ahmed G' }) } }); ok(r.status === 200 && r.body.user.name === 'Ahmed' && r.body.user.google, 'Google links to an existing account with the same verified email');
+r = await api('/api/auth/google', { method: 'POST', body: { idToken: googleToken({ aud: 'other-project', iss: 'https://securetoken.google.com/other-project' }) } }); ok(r.status === 401, 'token for another Firebase project rejected');
+r = await api('/api/auth/google', { method: 'POST', body: { idToken: googleToken({ exp: Math.floor(Date.now() / 1000) - 10 }) } }); ok(r.status === 401, 'expired token rejected');
+const { privateKey: evil } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+r = await api('/api/auth/google', { method: 'POST', body: { idToken: googleToken({}, { key: evil }) } }); ok(r.status === 401, 'forged signature rejected');
+r = await api('/api/auth/google', { method: 'POST', body: { idToken: 'not.a.token' } }); ok(r.status === 401, 'garbage token rejected');
+r = await api('/api/auth/login', { method: 'POST', body: { email: 'zara@gmail.com', password: '' } }); ok(r.status === 401, 'Google-only account has no password login');
 
 // delete
 r = await api('/api/businesses/' + B2, { method: 'DELETE', token: T2 }); ok(r.status === 403, 'others cannot delete');

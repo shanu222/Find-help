@@ -8,11 +8,11 @@ The app wraps the same web build with Capacitor. `capacitor.config.json` is incl
 ```bash
 npm install
 npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/app
-API_URL=https://YOUR-RAILWAY-DOMAIN.up.railway.app PUBLIC_URL=https://YOUR-APP.vercel.app npm run build
+API_URL=https://YOUR-RAILWAY-DOMAIN.up.railway.app PUBLIC_URL=https://YOUR-APP.vercel.app npm run build:android
 npx cap add android
 npx cap sync android
 ```
-On Windows PowerShell, set the variables first: `$env:API_URL="https://…"; $env:PUBLIC_URL="https://…"; npm run build`
+On Windows PowerShell, set the variables first: `$env:API_URL="https://…"; $env:PUBLIC_URL="https://…"; $env:NO_ADMIN="1"; node build.mjs`
 
 ### Location permission (required)
 Add these lines inside `<manifest>` in `android/app/src/main/AndroidManifest.xml`:
@@ -31,7 +31,7 @@ Railway's `ALLOWED_ORIGINS` must include `https://localhost`, which is what Capa
 
 ## Every release
 ```bash
-npm run build && npx cap sync android && npx cap open android
+npm run build:android && npx cap sync android && npx cap open android
 ```
 In Android Studio:
 1. Raise `versionCode` and `versionName` in `android/app/build.gradle`.
@@ -50,3 +50,17 @@ In Android Studio:
 
 ## Changes from the admin panel
 The Android app downloads the admin settings every time it starts, exactly like the website. App name inside the app, colours, texts, banner, categories, features, pages and AI all change without a new APK/AAB. Only the launcher name and icon on the phone's home screen and the app ID (`com.resiliencetechlabs.nearby`) are fixed in the package; change those in Android Studio and upload a new version.
+
+## Admin panel is not in the app
+`npm run build:android` leaves the admin panel out of the APK/AAB. Manage everything from the website: `https://YOUR-APP.vercel.app/admin`.
+
+## Google sign-in in the Android app
+Google does not allow its sign-in page inside app web views, so the Android app uses the native plugin:
+```
+npm install @capacitor-firebase/authentication firebase
+npx cap sync android
+```
+1. In Firebase → Project settings → **Add app → Android**, package name `com.resiliencetechlabs.nearby`, and add your app's **SHA-1** and **SHA-256** (Android Studio → Gradle → signingReport, and the Play Console → App integrity → App signing key).
+2. Download `google-services.json` into `android/app/`.
+3. In `capacitor.config.json` add: `"plugins": { "FirebaseAuthentication": { "skipNativeAuth": false, "providers": ["google.com"] } }`
+The app detects the plugin automatically. Without it, the Android app shows email sign-in only for Google users ("Please use email for now").

@@ -17,6 +17,9 @@ http.createServer((req, res) => {
       return res.end(JSON.stringify({ elements: keep }));
     }
     const u = new URL(req.url, 'http://x');
+    // fake Resend: keeps the emails so tests can read the codes
+    if (u.pathname === '/emails') { const m = JSON.parse(body); (globalThis.MAILS ||= []).push(m); return res.end('{"id":"test"}'); }
+    if (u.pathname === '/mail/last') { const to = u.searchParams.get('to'); const m = [...(globalThis.MAILS || [])].reverse().find((x) => x.to[0] === to); return res.end(JSON.stringify({ code: m ? /(\d{6})/.exec(m.text)[1] : null, from: m?.from, subject: m?.subject })); }
     if (u.pathname === '/ai/chat/completions') {
       const msgs = JSON.parse(body).messages; const sys = msgs[0].content; const um = msgs[1].content;
       const hasImg = Array.isArray(um) && um.some((c) => c.type === 'image_url'); const txt = Array.isArray(um) ? um.map((c) => c.text || '').join(' ') : um;

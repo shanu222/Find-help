@@ -10,7 +10,7 @@ def call(m,p,b=None,t=None):
 pro=call('POST','/api/auth/login',{'email':'seed@example.com','password':'password123'})
 adm=call('POST','/api/auth/login',{'email':os.environ.get('ADMIN_EMAIL','admin@test.example'),'password':os.environ.get('ADMIN_PASSWORD','Admin-e2e-pass-1')})
 VP=[(280,653,'fold'),(320,568,'se'),(360,740,'a360'),(390,844,'ip14'),(430,932,'pmax'),(740,360,'land'),(768,1024,'ipad'),(1024,768,'ipadL'),(1280,800,'lap'),(1920,1080,'fhd'),(2560,1440,'2k')]
-PAGES=[('#/','home'),('#/c/electrician','results'),('#/map','map'),('#/p/1','detail'),('#/help','help'),('#/requests','requests'),('#/requests?tab=jobs','jobs'),('#/add','add'),('#/me','me'),('#/saved','saved'),('#/about','about'),('#/admin/dash','adash'),('#/admin/app','aapp'),('#/admin/cats','acats'),('#/admin/listings','alist'),('#/admin/ai','aai')]
+PAGES=[('#/','home'),('#/c/electrician','results'),('#/map','map'),('#/p/1','detail'),('#/help','help'),('#/requests','requests'),('#/requests?tab=jobs','jobs'),('#/add','add'),('#/me','me'),('#/saved','saved'),('#/about','about'),('admin/#/dash','adash'),('admin/#/app','aapp'),('admin/#/cats','acats'),('admin/#/listings','alist'),('admin/#/ai','aai')]
 JS="""() => { const W = innerWidth; const out = [];
  if (document.scrollingElement.scrollWidth > W + 1) out.push('PAGE scrollWidth ' + document.scrollingElement.scrollWidth);
  for (const el of document.querySelectorAll('#app *, #sheet-root *')) { const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') continue;

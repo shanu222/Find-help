@@ -28,6 +28,12 @@ const html = page(true, API_URL);
 fs.writeFileSync(path.join(out, 'index.html'), html);
 fs.mkdirSync(path.join(root, 'standalone'), { recursive: true }); fs.writeFileSync(path.join(root, 'standalone/nearby.html'), page(false, API_URL));
 fs.cpSync(path.join(root, 'public'), out, { recursive: true });
+// Admin panel: its own page at /admin (not inside the user app). Left out of Android builds: NO_ADMIN=1.
+if (!process.env.NO_ADMIN) {
+  const ajs = (await esbuild.build({ entryPoints: [path.join(root, 'src/admin-main.js')], bundle: true, minify: true, format: 'iife', target: ['es2020'], write: false, legalComments: 'none' })).outputFiles[0].text;
+  fs.mkdirSync(path.join(out, 'admin'), { recursive: true });
+  fs.writeFileSync(path.join(out, 'admin/index.html'), fs.readFileSync(path.join(root, 'src/admin.html'), 'utf8').replace('/*CSS*/', () => css).replace('/*CONFIG*/', () => cfg(API_URL)).replace('/*JS*/', () => ajs.replace(/<\/script/gi, '<\\/script')));
+}
 const version = crypto.createHash('sha1').update(html).digest('hex').slice(0, 10);
 fs.writeFileSync(path.join(out, 'sw.js'), fs.readFileSync(path.join(root, 'src/sw.js'), 'utf8').replace('__VERSION__', version));
 console.log(`API_URL: ${API_URL || '(not set)'}`);

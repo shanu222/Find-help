@@ -14,6 +14,12 @@ export const config = {
   adminEmail: String(env.ADMIN_EMAIL || '').trim().toLowerCase(),
   adminPassword: env.ADMIN_PASSWORD || '',
   aiKeysSecret: env.AI_KEYS_SECRET || '',
+  // Emails through Resend (verification and password reset codes)
+  resendKey: env.RESEND_API_KEY || '',
+  mailFrom: env.MAIL_FROM || '',
+  mailReplyTo: env.MAIL_REPLY_TO || '',
+  resendUrl: env.RESEND_URL || 'https://api.resend.com/emails',
+  firebaseKeysUrl: env.FIREBASE_KEYS_URL || 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com',
   trustProxy: env.TRUST_PROXY !== 'false',
   publicApiUrl: (env.PUBLIC_API_URL || '').replace(/\/+$/, ''),
   // Cloudflare R2 (S3-compatible). If not set, photos are stored in PostgreSQL.

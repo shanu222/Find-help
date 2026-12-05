@@ -1,4 +1,4 @@
-// Admin panel (#/admin): everything the owner can change without a new build. Settings are saved on the
+// Admin panel (the separate /admin page): everything the owner can change without a new build. Settings are saved on the
 // server and every web visitor and every Android install picks them up on its next start.
 import { CATEGORIES, CAT, GROUPS, BASE_CATEGORY_IDS, catIcon } from '../shared/categories.js';
 import { countryProfile, countryName } from '../shared/countries.js';
@@ -34,10 +34,11 @@ export function viewAdmin(ctx) {
     return;
   }
 
-  const tab = (location.hash.split('/')[2] || 'dash').split('?')[0];
-  view.innerHTML = `<div class="admin"><aside class="adnav">${TABS.map(([id, ic, name]) => `<a href="#/admin/${id}" class="${id === tab ? 'on' : ''}"><span>${ic}</span>${name}</a>`).join('')}<a href="#/">← Back to app</a></aside>
+  const tab = (location.hash.replace(/^#\/?(admin\/)?/, '').split('/')[0] || 'dash').split('?')[0];
+  view.innerHTML = `<div class="admin"><aside class="adnav">${TABS.map(([id, ic, name]) => `<a href="#/${id}" class="${id === tab ? 'on' : ''}"><span>${ic}</span>${name}</a>`).join('')}<a href="/" target="_blank" rel="noopener">↗ Open the app</a><button type="button" class="adout" data-signout>↩ Sign out</button></aside>
     <section class="adbody" id="adbody"><div class="skel"></div></section></div>`;
   const body = $('#adbody');
+  view.querySelector('[data-signout]').onclick = async () => { try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { /* offline */ } setSession(null, null); render(); };
   // lookups stay inside this page's body, so a slow tab finishing after the admin moved on can't touch the new page
   $ = (s, r = body) => r.querySelector(s); $$ = (s, r = body) => [...r.querySelectorAll(s)];
   const fail = (e) => { body.innerHTML = `<div class="empty"><b>Couldn't load</b><p>${esc(e.message)}</p></div>`; };
@@ -73,7 +74,7 @@ export function viewAdmin(ctx) {
       const tile = (n, l, sub = '') => `<div class="tile"><b>${Number(n).toLocaleString()}</b><span>${l}</span>${sub ? `<small>${sub}</small>` : ''}</div>`;
       body.innerHTML = head('Dashboard', `Signed in as ${esc(session.user.email)}`) + `<div class="tiles">
         ${tile(d.users.total, 'Users', `+${d.users.week} this week`)}${tile(d.listings.active, 'Live listings', `${d.listings.total} total · +${d.listings.week} this week`)}
-        ${tile(d.listings.views, 'Listing views')}${tile(d.reviews.total, 'Reviews')}${tile(d.reports.open, 'Reported listings', d.reports.open ? '<a href="#/admin/reports">Review now</a>' : '')}
+        ${tile(d.listings.views, 'Listing views')}${tile(d.reviews.total, 'Reviews')}${tile(d.reports.open, 'Reported listings', d.reports.open ? '<a href="#/reports">Review now</a>' : '')}
         ${tile(d.requests.open, 'Open requests', `${d.requests.total} total · ${d.requests.replies} replies`)}${tile(d.listings.verified, 'Verified listings')}${tile(d.listings.hidden, 'Hidden listings')}${tile(d.ai.enabled, 'AI keys on', `${d.ai.uses} AI answers`)}</div>
         <div class="adgrid"><div class="box"><h2>Listings by country</h2>${d.countries.length ? d.countries.map((c) => `<div class="barrow"><span>${countryProfile(c.country).flag} ${esc(countryName(c.country))}</span><b>${c.n}</b></div>`).join('') : '<p class="muted">No listings yet.</p>'}</div>
         <div class="box"><h2>Top categories</h2>${d.categories.length ? d.categories.map((c) => `<div class="barrow"><span>${catIcon(c.category)} ${esc(ctx.catName(c.category) || c.category)}</span><b>${c.n}</b></div>`).join('') : '<p class="muted">No listings yet.</p>'}</div></div>`;
@@ -97,7 +98,12 @@ export function viewAdmin(ctx) {
 
     async features() {
       await loadSettings();
-      body.innerHTML = head('Features & limits', 'Turn parts of the app on or off and set limits.') + `<div class="box"><h2>Features</h2>
+      S.firebase = S.firebase || {};
+      body.innerHTML = head('Features & limits', 'Turn parts of the app on or off and set limits.') + `<div class="box"><h2>Sign-in</h2>
+        ${field('features.googleSignIn', '"Continue with Google"', { type: 'bool', help: 'Uses your Firebase project below. Add your website in Firebase → Authentication → Settings → Authorized domains.' })}
+        ${field('features.emailVerification', 'Verify emails with a 6-digit code', { type: 'bool', help: 'Needs RESEND_API_KEY and MAIL_FROM on the server. Users verify before listing, posting requests or reviewing.' })}
+        ${field('firebase.apiKey', 'Firebase apiKey', { maxlen: 200 })}${field('firebase.authDomain', 'Firebase authDomain', { maxlen: 200, ph: 'your-project.firebaseapp.com' })}${field('firebase.projectId', 'Firebase projectId', { maxlen: 200 })}${field('firebase.appId', 'Firebase appId', { maxlen: 200 })}</div>
+        <div class="box"><h2>Features</h2>
         ${field('features.signups', 'New sign-ups', { type: 'bool' })}${field('features.listings', 'People can add listings', { type: 'bool' })}${field('features.reviews', 'Reviews', { type: 'bool' })}
         ${field('features.mapListings', 'Show OpenStreetMap places', { type: 'bool', help: 'Places from the public map, next to listings added in the app.' })}
         ${field('features.aiSearch', 'AI search ("describe your problem")', { type: 'bool', help: 'Needs at least one AI key in AI models.' })}${field('features.aiWrite', 'AI writes business descriptions', { type: 'bool' })}
@@ -149,7 +155,7 @@ export function viewAdmin(ctx) {
         $('#lres').innerHTML = r.results.length ? r.results.map((b) => `<div class="adcard" data-id="${b.id}"><div class="adcard-main"><b>${catIcon(b.category)} ${esc(b.name)}</b> ${b.verified ? '<span class="verified">✔</span>' : ''} ${b.featured ? '<span class="badge feat">⭐ Featured</span>' : ''}
           <small>${esc(ctx.catName(b.category))} · ${b.country ? countryProfile(b.country).flag + ' ' : ''}${esc(b.city || '')} · ${esc(b.phone)} · ${b.views} views${b.reports ? ` · <span class="closed">⚑ ${b.reports} reports</span>` : ''}</small>
           <small>Owner: ${esc(b.owner.name)} (${esc(b.owner.email)}) · <span class="${b.status === 'active' ? 'open' : 'closed'}">${b.status}</span></small></div>
-          <div class="adacts"><a class="btn sm" href="#/p/${b.id}">Open</a><button class="btn sm" data-act="edit">Edit</button><button class="btn sm" data-act="verify">${b.verified ? 'Unverify' : 'Verify'}</button><button class="btn sm" data-act="feature">${b.featured ? 'Unfeature' : '⭐ Feature'}</button>
+          <div class="adacts"><a class="btn sm" href="/#/p/${b.id}" target="_blank" rel="noopener">Open</a><button class="btn sm" data-act="edit">Edit</button><button class="btn sm" data-act="verify">${b.verified ? 'Unverify' : 'Verify'}</button><button class="btn sm" data-act="feature">${b.featured ? 'Unfeature' : '⭐ Feature'}</button>
           <button class="btn sm" data-act="${b.status === 'hidden' ? 'active' : 'hidden'}">${b.status === 'hidden' ? 'Restore' : 'Hide'}</button><button class="btn sm" data-act="delete" style="color:var(--danger)">Delete</button></div></div>`).join('') : '<p class="muted">No listings found.</p>';
         $('#lres').onclick = async (e) => {
           const b = e.target.closest('[data-act]'); if (!b) return; const card = b.closest('[data-id]'); const id = card.dataset.id; const it = r.results.find((x) => x.id === id);
@@ -179,14 +185,14 @@ export function viewAdmin(ctx) {
       body.innerHTML = head('Users', 'Make admins, suspend or delete accounts. Suspending signs the user out and hides their listings.') + `<div class="adform"><input class="inp" id="uq" placeholder="Name, email or phone"><button class="btn" id="ugo">Search</button></div><div id="ures"><div class="skel"></div></div>`;
       const load = async () => {
         const r = await api('/api/admin/users?q=' + encodeURIComponent($('#uq').value));
-        $('#ures').innerHTML = r.results.map((u) => `<div class="adcard" data-id="${u.id}"><div class="adcard-main"><b>${esc(u.name)} ${u.role === 'admin' ? '<span class="badge own">Admin</span>' : ''} ${u.banned ? '<span class="badge osm" style="color:var(--danger)">Suspended</span>' : ''}</b>
+        $('#ures').innerHTML = r.results.map((u) => `<div class="adcard" data-id="${u.id}"><div class="adcard-main"><b>${esc(u.name)} ${u.role === 'admin' ? '<span class="badge own">Admin</span>' : ''} ${u.google ? '<span class="badge osm">Google</span>' : ''} ${u.emailVerified ? '<span class="badge live">✓ Email verified</span>' : '<span class="badge soon">Email not verified</span>'} ${u.banned ? '<span class="badge osm" style="color:var(--danger)">Suspended</span>' : ''}</b>
           <small>${esc(u.email)}${u.phone ? ' · ' + esc(u.phone) : ''}${u.country ? ' · ' + countryProfile(u.country).flag : ''} · ${u.listings} listings · joined ${new Date(u.created_at).toLocaleDateString()}</small></div>
-          <div class="adacts"><a class="btn sm" href="#/admin/listings?q=${encodeURIComponent(u.email)}">Listings</a>${u.id === session.user.id ? '<span class="muted" style="font-size:13px">This is you</span>' : `<button class="btn sm" data-act="role">${u.role === 'admin' ? 'Remove admin' : 'Make admin'}</button>
-          <button class="btn sm" data-act="ban">${u.banned ? 'Unsuspend' : 'Suspend'}</button><button class="btn sm" data-act="delete" style="color:var(--danger)">Delete</button>`}</div></div>`).join('') || '<p class="muted">No users found.</p>';
+          <div class="adacts"><a class="btn sm" href="#/listings?q=${encodeURIComponent(u.email)}">Listings</a>${u.id === session.user.id ? '<span class="muted" style="font-size:13px">This is you</span>' : `<button class="btn sm" data-act="role">${u.role === 'admin' ? 'Remove admin' : 'Make admin'}</button>
+          ${u.emailVerified ? '' : '<button class="btn sm" data-act="verify">Mark verified</button>'}<button class="btn sm" data-act="ban">${u.banned ? 'Unsuspend' : 'Suspend'}</button><button class="btn sm" data-act="delete" style="color:var(--danger)">Delete</button>`}</div></div>`).join('') || '<p class="muted">No users found.</p>';
         $('#ures').onclick = async (e) => {
           const b = e.target.closest('[data-act]'); if (!b) return; const id = b.closest('[data-id]').dataset.id; const u = r.results.find((x) => x.id === id);
           if (b.dataset.act === 'delete') return confirmSheet(`Delete ${u.email}?`, 'Their account, listings and reviews are deleted for good.', async () => { await api('/api/admin/users/' + id, { method: 'DELETE' }); toast('User deleted'); load(); });
-          try { await api('/api/admin/users/' + id, { method: 'PATCH', body: b.dataset.act === 'role' ? { role: u.role === 'admin' ? 'user' : 'admin' } : { banned: !u.banned } }); toast('Updated', 'ok'); load(); } catch (ex) { toast(ex.message, 'bad'); }
+          try { await api('/api/admin/users/' + id, { method: 'PATCH', body: b.dataset.act === 'role' ? { role: u.role === 'admin' ? 'user' : 'admin' } : b.dataset.act === 'verify' ? { emailVerified: true } : { banned: !u.banned } }); toast('Updated', 'ok'); load(); } catch (ex) { toast(ex.message, 'bad'); }
         };
       };
       $('#ugo').onclick = load; $('#uq').onkeydown = (e) => { if (e.key === 'Enter') load(); };
@@ -196,7 +202,7 @@ export function viewAdmin(ctx) {
     async reports() {
       const r = await api('/api/admin/reports');
       body.innerHTML = head('Reports', 'Listings that people reported. Restoring clears the reports.') + (r.results.length ? r.results.map((b) => `<div class="adcard" data-id="${b.id}"><div class="adcard-main"><b>${esc(b.name)}</b> <small>${esc(ctx.catName(b.category))} · ${esc(b.phone)} · <span class="${b.status === 'active' ? 'open' : 'closed'}">${b.status}</span> · ${b.reports} reports</small>
-        <small>${b.items.slice(0, 5).map((x) => esc(x.reason)).join(' · ')}</small></div><div class="adacts"><a class="btn sm" href="#/p/${b.id}">Open</a><button class="btn sm" data-act="active">Restore</button><button class="btn sm" data-act="hidden">Hide</button><button class="btn sm" data-act="delete" style="color:var(--danger)">Delete</button></div></div>`).join('') : '<div class="empty"><span class="big">✅</span><b>No reports</b></div>');
+        <small>${b.items.slice(0, 5).map((x) => esc(x.reason)).join(' · ')}</small></div><div class="adacts"><a class="btn sm" href="/#/p/${b.id}" target="_blank" rel="noopener">Open</a><button class="btn sm" data-act="active">Restore</button><button class="btn sm" data-act="hidden">Hide</button><button class="btn sm" data-act="delete" style="color:var(--danger)">Delete</button></div></div>`).join('') : '<div class="empty"><span class="big">✅</span><b>No reports</b></div>');
       body.onclick = async (e) => {
         const b = e.target.closest('[data-act]'); if (!b) return; const id = b.closest('[data-id]').dataset.id;
         try { if (b.dataset.act === 'delete') await api('/api/admin/businesses/' + id, { method: 'DELETE' }); else await api('/api/admin/businesses/' + id, { method: 'PATCH', body: { status: b.dataset.act } }); toast('Done', 'ok'); tabs.reports(); } catch (ex) { toast(ex.message, 'bad'); }
