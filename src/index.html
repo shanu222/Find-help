@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b8f6c">
+<title>Qareeb: find anything near you</title>
+<meta name="description" content="Qareeb helps you find electricians, plumbers, hotels, car washes, clinics and every other service near you. Businesses and workers can list themselves free with their exact location.">
+<meta property="og:title" content="Qareeb: find anything near you">
+<meta property="og:description" content="Electricians, plumbers, hotels, car washes, clinics and more, near you. List your business free.">
+<meta name="mobile-web-app-capable" content="yes">
+<!--MANIFEST-->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b8f6c'/%3E%3Cpath d='M32 12c-8.3 0-15 6.6-15 14.8C17 38 32 52 32 52s15-14 15-25.2C47 18.6 40.3 12 32 12z' fill='%23fff'/%3E%3Ccircle cx='32' cy='27' r='6' fill='%230b8f6c'/%3E%3C/svg%3E">
+<style>/*CSS*/</style>
+</head>
+<body>
+<div id="app">
+  <header class="topbar" id="topbar">
+    <a href="#/" class="brand" aria-label="Qareeb home"><span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C7.6 2 4 5.5 4 9.9 4 16 12 22 12 22s8-6 8-12.1C20 5.5 16.4 2 12 2z" fill="currentColor"/><circle cx="12" cy="10" r="3.2" fill="#fff"/></svg></span><b>Qareeb</b></a>
+    <button class="locbtn" id="locbtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z" fill="currentColor"/></svg><span id="loclabel">Choose your area</span><i>▾</i></button>
+    <nav class="topnav" aria-label="Main">
+      <a href="#/" data-nav="home">Explore</a><a href="#/map" data-nav="map">Map</a><a href="#/saved" data-nav="saved">Saved</a><a href="#/me" data-nav="me">Account</a>
+      <a href="#/add" class="btn primary sm" data-nav="add">+ List your business</a>
+    </nav>
+  </header>
+  <main id="view" tabindex="-1"></main>
+  <nav class="bottomnav" aria-label="Main">
+    <a href="#/" data-nav="home"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z" fill="currentColor"/></svg><span>Explore</span></a>
+    <a href="#/map" data-nav="map"><svg viewBox="0 0 24 24"><path d="M9 3 3 5.5V21l6-2.5 6 2.5 6-2.5V3l-6 2.5zm0 2.2 6 2.5v11.1l-6-2.5z" fill="currentColor"/></svg><span>Map</span></a>
+    <a href="#/add" data-nav="add" class="add"><b>+</b><span>Add</span></a>
+    <a href="#/saved" data-nav="saved"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z" fill="currentColor"/></svg><span>Saved</span></a>
+    <a href="#/me" data-nav="me"><svg viewBox="0 0 24 24"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10zm0 2c-5 0-9 2.5-9 5.5V22h18v-2.5C21 16.5 17 14 12 14z" fill="currentColor"/></svg><span>Account</span></a>
+  </nav>
+</div>
+<div id="sheet-root"></div>
+<div id="toasts" aria-live="polite"></div>
+<script>/*CONFIG*/</script>
+<script>/*JS*/</script>
+</body>
+</html>

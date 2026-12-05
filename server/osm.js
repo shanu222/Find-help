@@ -1,0 +1,124 @@
+// Public places from OpenStreetMap (Overpass) and address search (Nominatim), cached in PostgreSQL
+// so the app shows nearby businesses from day one without hammering the free public services.
+import { config } from './config.js';
+import { pool } from './db.js';
+import { CATEGORIES, CAT } from '../shared/categories.js';
+
+const UA = `Qareeb/1.0 (local business finder; ${config.contactEmail})`;
+const TAG_TO_CAT = new Map();
+for (const c of CATEGORIES) for (const t of c.osm) if (!TAG_TO_CAT.has(t)) TAG_TO_CAT.set(t, c.id);
+
+async function cached(key, maxAgeDays, fetcher) {
+  const { rows } = await pool.query("SELECT data FROM map_cache WHERE key = $1 AND fetched_at > now() - ($2 || ' days')::interval", [key, String(maxAgeDays)]);
+  if (rows[0]) return rows[0].data;
+  const data = await fetcher();
+  if (data) await pool.query('INSERT INTO map_cache (key, data, fetched_at) VALUES ($1,$2,now()) ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data, fetched_at = now()', [key, JSON.stringify(data)]);
+  return data;
+}
+
+async function fetchJson(url, opts = {}, ms = 25000) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(url, { ...opts, signal: ctl.signal, headers: { 'User-Agent': UA, Accept: 'application/json', ...(opts.headers || {}) } });
+    if (!r.ok) throw new Error('upstream ' + r.status);
+    return await r.json();
+  } finally { clearTimeout(t); }
+}
+
+function catOf(tags) {
+  for (const [k, v] of Object.entries(tags)) {
+    if (TAG_TO_CAT.has(`${k}=${v}`)) return TAG_TO_CAT.get(`${k}=${v}`);
+  }
+  return null;
+}
+
+function addressOf(t) {
+  const parts = [t['addr:housenumber'], t['addr:street'], t['addr:suburb'] || t['addr:neighbourhood'], t['addr:city']].filter(Boolean);
+  return parts.join(', ') || t['addr:full'] || '';
+}
+
+function placeFromElement(e) {
+  const t = e.tags || {};
+  const name = t.name || t['name:en'];
+  if (!name) return null;
+  const lat = e.lat ?? e.center?.lat; const lng = e.lon ?? e.center?.lon;
+  if (lat == null || lng == null) return null;
+  const category = catOf(t);
+  if (!category) return null;
+  return {
+    id: `osm:${e.type[0]}${e.id}`, source: 'osm', name: String(name).slice(0, 80), category, lat, lng,
+    phone: t.phone || t['contact:phone'] || null, whatsapp: t['contact:whatsapp'] || null,
+    website: t.website || t['contact:website'] || null, address: addressOf(t), hoursText: t.opening_hours || null,
+  };
+}
+
+// Shared limit on calls to the free Overpass service (results are cached, so this rarely waits).
+let inFlight = 0; const waiting = [];
+async function overpassSlot(fn) {
+  if (inFlight >= 2) { if (waiting.length > 30) throw new Error('busy'); await new Promise((r) => waiting.push(r)); }
+  inFlight++;
+  try { return await fn(); } finally { inFlight--; const next = waiting.shift(); if (next) next(); }
+}
+
+/** Nearby public places for one category (or a broad "everything" query when cat is null). */
+export async function nearbyPlaces(lat, lng, cat, radiusKm) {
+  const r = Math.round(Math.min(Math.max(radiusKm, 0.5), cat ? 8 : 2) * 1000);
+  // round the location (~1.1 km grid) so nearby users share the cache
+  const gl = Math.round(lat * 100) / 100; const gg = Math.round(lng * 100) / 100;
+  const key = `osm:v1:${cat || 'all'}:${gl}:${gg}:${r}`;
+  try {
+    return await cached(key, config.osmCacheDays, async () => {
+      let body;
+      if (cat) {
+        const c = CAT[cat]; if (!c) return [];
+        const sel = c.osm.map((t) => { const [k, v] = t.split('='); const f = v === '*' ? `["${k}"]` : `["${k}"="${v}"]`; return `nwr${f}["name"](around:${r},${gl},${gg});`; }).join('');
+        body = `[out:json][timeout:20];(${sel});out center tags 120;`;
+      } else {
+        body = `[out:json][timeout:20];(nwr["amenity"]["name"](around:${r},${gl},${gg});nwr["shop"]["name"](around:${r},${gl},${gg});nwr["craft"]["name"](around:${r},${gl},${gg});nwr["tourism"~"hotel|guest_house|motel|hostel"]["name"](around:${r},${gl},${gg}););out center tags 200;`;
+      }
+      const j = await overpassSlot(() => fetchJson(config.overpassUrl, { method: 'POST', body: 'data=' + encodeURIComponent(body), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }));
+      const seen = new Set(); const out = [];
+      for (const e of j.elements || []) { const p = placeFromElement(e); if (p && !seen.has(p.id)) { seen.add(p.id); out.push(p); } }
+      return out;
+    });
+  } catch (e) {
+    console.warn('overpass unavailable:', e.message);
+    return [];
+  }
+}
+
+// Nominatim allows about 1 request per second: queue our calls.
+let chain = Promise.resolve(); let last = 0;
+function throttle(fn) {
+  const run = chain.then(async () => { const wait = Math.max(0, last + 1100 - Date.now()); if (wait) await new Promise((r) => setTimeout(r, wait)); last = Date.now(); return fn(); });
+  chain = run.catch(() => {});
+  return run;
+}
+
+export async function geocode(q, near) {
+  const query = String(q).trim().slice(0, 120);
+  if (query.length < 3) return [];
+  const key = `geo:v1:${query.toLowerCase()}:${near ? `${Math.round(near.lat * 10) / 10},${Math.round(near.lng * 10) / 10}` : ''}`;
+  try {
+    return await cached(key, 30, () => throttle(async () => {
+      const p = new URLSearchParams({ q: query, format: 'jsonv2', limit: '6', addressdetails: '1' });
+      if (near) { const d = 1.2; p.set('viewbox', `${near.lng - d},${near.lat + d},${near.lng + d},${near.lat - d}`); }
+      const j = await fetchJson(`${config.nominatimUrl}/search?${p}`, {}, 12000);
+      return j.map((x) => ({ label: x.display_name, lat: +x.lat, lng: +x.lon, city: x.address?.city || x.address?.town || x.address?.village || x.address?.county || '' }));
+    }));
+  } catch (e) { console.warn('geocode unavailable:', e.message); return []; }
+}
+
+export async function reverse(lat, lng) {
+  const key = `rev:v1:${Math.round(lat * 1000) / 1000}:${Math.round(lng * 1000) / 1000}`;
+  try {
+    return await cached(key, 60, () => throttle(async () => {
+      const p = new URLSearchParams({ lat: String(lat), lon: String(lng), format: 'jsonv2', zoom: '17', addressdetails: '1' });
+      const x = await fetchJson(`${config.nominatimUrl}/reverse?${p}`, {}, 12000);
+      const a = x.address || {};
+      const area = a.suburb || a.neighbourhood || a.quarter || a.residential || a.road || '';
+      const city = a.city || a.town || a.village || a.county || '';
+      return { label: [area, city].filter(Boolean).join(', ') || x.display_name || '', address: x.display_name || '', city };
+    }));
+  } catch (e) { console.warn('reverse geocode unavailable:', e.message); return { label: '', address: '', city: '' }; }
+}
