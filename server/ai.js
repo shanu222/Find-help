@@ -8,7 +8,7 @@ export const PROVIDERS = {
   openai: { name: 'OpenAI (ChatGPT)', style: 'openai', base: 'https://api.openai.com/v1', model: 'gpt-4o-mini', vision: true },
   anthropic: { name: 'Anthropic (Claude)', style: 'anthropic', base: 'https://api.anthropic.com/v1', model: 'claude-haiku-5-5', vision: true },
   gemini: { name: 'Google Gemini', style: 'gemini', base: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-2.5-flash', vision: true },
-  groq: { name: 'Groq', style: 'openai', base: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
+  groq: { name: 'Groq', style: 'openai', base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b' },
   mistral: { name: 'Mistral', style: 'openai', base: 'https://api.mistral.ai/v1', model: 'mistral-small-latest' },
   deepseek: { name: 'DeepSeek', style: 'openai', base: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
   xai: { name: 'xAI (Grok)', style: 'openai', base: 'https://api.x.ai/v1', model: 'grok-3-mini' },
