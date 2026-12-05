@@ -30,7 +30,8 @@ export const config = {
     bucket: env.R2_BUCKET || '',
     publicUrl: (env.R2_PUBLIC_URL || '').replace(/\/+$/, ''),
   },
-  overpassUrl: env.OVERPASS_URL || 'https://overpass-api.de/api/interpreter',
+  // one or more Overpass servers, comma-separated; tried in order
+  overpassUrl: env.OVERPASS_URL || 'https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter,https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   nominatimUrl: (env.NOMINATIM_URL || 'https://nominatim.openstreetmap.org').replace(/\/+$/, ''),
   contactEmail: env.CONTACT_EMAIL || 'support@example.com',
   osmCacheDays: +(env.OSM_CACHE_DAYS || 7),

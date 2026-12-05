@@ -1,6 +1,6 @@
 // App settings that the admin can change at any time. The web app and the Android app load them
 // from /api/config on every start, so changes appear without a new build or a Play Store update.
-export const GROUP_IDS = ['home', 'food', 'auto', 'health', 'shop', 'beauty', 'edu', 'services', 'places'];
+export const GROUP_IDS = ['home', 'food', 'auto', 'health', 'shop', 'beauty', 'edu', 'services', 'transport', 'public', 'fun', 'places'];
 
 export const DEFAULT_SETTINGS = {
   appName: 'Nearby',

@@ -343,8 +343,10 @@ async function route(req, res, url) {
     const cat = url.searchParams.get('cat') || null; if (cat && !CAT[cat]) throw bad('Unknown category.');
     const radius = Number(url.searchParams.get('radius')) || (cat ? 5 : 1.5);
     const list = await nearbyPlaces(lat, lng, cat, radius);
-    const results = list.map((x) => ({ ...x, distance: Math.round(distanceKm({ lat, lng }, x) * 100) / 100 })).filter((x) => x.distance <= Math.max(radius, 0.5) * 1.6).sort((a, b) => a.distance - b.distance).slice(0, 120);
-    return json(res, 200, { results }, { 'Cache-Control': 'public, max-age=600' });
+    const en = langOf(url) === 'en';
+    const results = list.map(({ nameEn, ...x }) => ({ ...x, name: en && nameEn && !/[a-z]/i.test(x.name) ? nameEn : x.name, distance: Math.round(distanceKm({ lat, lng }, x) * 100) / 100 })).filter((x) => x.distance <= Math.max(radius, 0.5) * 1.6).sort((a, b) => a.distance - b.distance).slice(0, 120);
+    // don't let browsers keep an empty or failed answer
+    return json(res, 200, { results, ...(list.failed ? { unavailable: true } : {}) }, { 'Cache-Control': results.length ? 'public, max-age=600' : 'no-store' });
   }
   if (p === '/api/geocode' && m === 'GET') {
     if (limited('geo:' + ip, 120, 60000)) throw new HttpError(429, 'rate_limited', 'Too many searches. Wait a moment.');
@@ -523,9 +525,10 @@ async function route(req, res, url) {
       image = { mime, data: buf.toString('base64') };
     }
     if (text.length < 3 && !image) throw bad('Describe the problem or add a photo.');
-    const cats = CATEGORIES.filter((c) => !S.categories.overrides[c.id]?.hidden).map((c) => `${c.id}: ${S.categories.overrides[c.id]?.name || c.name}`).join('\n');
+    // compact list (ids are readable words) keeps the prompt small for free AI plans; renamed/custom ones keep their name
+    const cats = CATEGORIES.filter((c) => !S.categories.overrides[c.id]?.hidden).map((c) => (S.categories.overrides[c.id]?.name || c.custom ? `${c.id} (${S.categories.overrides[c.id]?.name || c.name})` : c.id)).join(', ');
     const system = `You help people find local services near them in the "${S.appName}" app. Look at the problem (text and/or photo). Pick the categories that best match the person who can solve it.
-Categories (id: name):
+Category ids:
 ${cats}
 Reply ONLY with JSON: {"categories":["id",...up to 3, best first],"problem":"short name of the problem, max 8 words","openNow":true|false,"comesToYou":true|false,"urgency":"emergency"|"soon"|"normal","search":"short keywords for business names, or empty","reply":"one or two short friendly sentences in the user's language: what the problem looks like and who to call","tips":["up to 3 short, safe things to do while waiting"]}.
 openNow = they need it now, tonight or urgently. comesToYou = the job is at their home, car or place. urgency "emergency" only for danger to people or property (fire, gas smell, sparking wires, flooding, injury). Never invent ids. Tips must be safe for anyone: no risky repairs, no medicine doses. If the photo is not a real problem, say so kindly in reply and return no categories.${S.ai.instructions ? '\n' + S.ai.instructions : ''}`;

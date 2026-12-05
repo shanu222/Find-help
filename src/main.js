@@ -178,7 +178,7 @@ async function fetchNearby({ cat = null, q = '', radius = 10, osm = true, at = h
   const p = new URLSearchParams({ lat: at.lat, lng: at.lng, radius });
   if (cat) p.set('cat', cat); if (q) p.set('q', q);
   const ownP = api('/api/nearby?' + p).then((r) => r.results).catch((e) => { if (e.code === 'no_api') return []; throw e; });
-  const osmP = osm && !q ? api(`/api/places?lat=${at.lat}&lng=${at.lng}${cat ? '&cat=' + cat + '&radius=' + Math.min(radius, 8) : ''}`).then((r) => r.results).catch(() => []) : Promise.resolve([]);
+  const osmP = osm && !q ? api(`/api/places?lat=${at.lat}&lng=${at.lng}&lang=${lang}${cat ? '&cat=' + cat + '&radius=' + Math.min(radius, 8) : ''}`).then((r) => { mapBusy = !!r.unavailable; return r.results; }).catch(() => []) : Promise.resolve([]);
   const [own, pub] = await Promise.all([ownP, osmP]);
   const all = merge(own, pub); remember(all); return all;
 }
@@ -351,7 +351,7 @@ function viewMap() {
       const list = await fetchNearby({ cat: st.cat, radius: st.cat ? 10 : 5, at: st.at });
       if (rm.map._nbGone) return;
       rm.setItems(list.slice(0, 150));
-      $('#mcard').innerHTML = list.length ? '' : `<div class="card"><span>Nothing found here. Try another category or area.</span></div>`;
+      $('#mcard').innerHTML = list.length ? '' : `<div class="card"><span>${mapBusy ? 'The map service is busy right now. Please try again in a minute.' : 'Nothing found here yet. Try another category, zoom out, or move the map and tap “Search this area”.'}</span></div>`;
     } catch (e) { $('#mcard').innerHTML = `<div class="card">${esc(e.message)}</div>`; }
   };
   $('#mbar').addEventListener('click', (e) => {
@@ -1060,7 +1060,7 @@ function applyTheme() { const t = theme(); if (t === 'auto') delete document.doc
 applyTheme();
 
 // ---------------- router ----------------
-let renderSeq = 0;
+let renderSeq = 0; let mapBusy = false;
 function render() {
   renderSeq++;
   cleanup.forEach((f) => { try { f(); } catch (e) { /* ignore */ } }); cleanup = [];

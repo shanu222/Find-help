@@ -6,7 +6,7 @@ const admin = new pg.Client({ connectionString: BASE }); await admin.connect();
 await admin.query('DROP DATABASE IF EXISTS nearby_test'); await admin.query('CREATE DATABASE nearby_test'); await admin.end();
 
 // mock Overpass + Nominatim
-let overpassCalls = 0; const aiCalls = []; const mails = [];
+let overpassCalls = 0; let busyCalls = 0; const aiCalls = []; const mails = [];
 const crypto = await import('node:crypto');
 const { publicKey: gPub, privateKey: gPriv } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const gJwk = { ...gPub.export({ format: 'jwk' }), kid: 'test-kid', alg: 'RS256', use: 'sig' };
@@ -16,6 +16,7 @@ const lastCode = (to) => { const m = [...mails].reverse().find((x) => x.to[0] ==
 const mock = http.createServer((req, res) => {
   let body = ''; req.on('data', (c) => (body += c)); req.on('end', () => {
     res.setHeader('content-type', 'application/json');
+    if (req.url.startsWith('/busy-interpreter')) { busyCalls++; return res.end(JSON.stringify({ elements: [], remark: 'runtime error: Query timed out in "query" at line 1 after 25 seconds.' })); }
     if (req.url.startsWith('/interpreter')) { overpassCalls++; return res.end(JSON.stringify({ elements: [
       { type: 'node', id: 1, lat: 33.6000, lon: 73.0500, tags: { name: 'Shan Car Wash', amenity: 'car_wash', phone: '+92 51 1234567', 'addr:street': 'Main Road' } },
       { type: 'way', id: 2, center: { lat: 33.6010, lon: 73.0510 }, tags: { name: 'Pak Pharmacy', amenity: 'pharmacy', opening_hours: '24/7' } },
@@ -34,7 +35,7 @@ const mock = http.createServer((req, res) => {
 });
 await new Promise((r) => mock.listen(0, r));
 const mp = mock.address().port;
-Object.assign(process.env, { DATABASE_URL: BASE.replace(/\/[^/]*$/, '/nearby_test'), TOKEN_PEPPER: 'test-pepper-0123456789-abcdefgh', ALLOWED_ORIGINS: 'https://nearby.example.com', ADMIN_KEY: 'admin-secret-key', OVERPASS_URL: `http://127.0.0.1:${mp}/interpreter`, NOMINATIM_URL: `http://127.0.0.1:${mp}`, NODE_ENV: 'test', ADMIN_EMAIL: 'Boss@Example.com', ADMIN_PASSWORD: 'Admin-pass-123', RESEND_API_KEY: 're_test_key', MAIL_FROM: 'Nearby <nearby@sustainablesolution360.com>', RESEND_URL: `http://127.0.0.1:${mp}/emails`, FIREBASE_KEYS_URL: `http://127.0.0.1:${mp}/jwk` });
+Object.assign(process.env, { DATABASE_URL: BASE.replace(/\/[^/]*$/, '/nearby_test'), TOKEN_PEPPER: 'test-pepper-0123456789-abcdefgh', ALLOWED_ORIGINS: 'https://nearby.example.com', ADMIN_KEY: 'admin-secret-key', OVERPASS_URL: `http://127.0.0.1:${mp}/busy-interpreter,http://127.0.0.1:${mp}/interpreter`, NOMINATIM_URL: `http://127.0.0.1:${mp}`, NODE_ENV: 'test', ADMIN_EMAIL: 'Boss@Example.com', ADMIN_PASSWORD: 'Admin-pass-123', RESEND_API_KEY: 're_test_key', MAIL_FROM: 'Nearby <nearby@sustainablesolution360.com>', RESEND_URL: `http://127.0.0.1:${mp}/emails`, FIREBASE_KEYS_URL: `http://127.0.0.1:${mp}/jwk` });
 const db = await import('../server/db.js'); const { createServer, ensureAdmin } = await import('../server/index.js');
 db.connect(); await db.migrate(); await db.migrate(); await ensureAdmin(); await ensureAdmin();
 const server = createServer(); await new Promise((r) => server.listen(0, r));
@@ -117,8 +118,10 @@ r = await api(`/api/businesses/${B1}/reviews`, { method: 'POST', token: T2, body
 r = await api(`/api/businesses/${B1}`); ok(r.body.reviews.length === 1 && r.body.reviews[0].name === 'Sana', 'reviews shown');
 
 // map data from OpenStreetMap (cached)
-r = await api('/api/places?lat=33.6&lng=73.05&cat=car-wash'); ok(r.body.results.length === 2 && r.body.results[0].source === 'osm' && r.body.results[0].name === 'Shan Car Wash' && r.body.results[0].category === 'car-wash', 'OSM places mapped to categories (unnamed skipped)');
-const calls = overpassCalls; r = await api('/api/places?lat=33.6001&lng=73.0501&cat=car-wash'); ok(overpassCalls === calls && r.body.results.length === 2, 'OSM results cached for nearby users');
+r = await api('/api/places?lat=33.6&lng=73.05&cat=car-wash'); ok(r.body.results.length === 1 && r.body.results[0].source === 'osm' && r.body.results[0].name === 'Shan Car Wash' && r.body.results[0].category === 'car-wash', 'OSM places mapped to categories (unnamed and other kinds skipped)');
+ok(busyCalls === 1 && overpassCalls === 1, 'busy map server (empty answer + error remark) skipped for the next one');
+r = await api('/api/places?lat=33.6&lng=73.05&cat=pharmacy'); ok(r.body.results.length === 1 && r.body.results[0].category === 'pharmacy', 'only places matching the category');
+const calls = overpassCalls; r = await api('/api/places?lat=33.6001&lng=73.0501&cat=car-wash'); ok(overpassCalls === calls && r.body.results.length === 1, 'OSM results cached for nearby users');
 r = await api('/api/geocode?q=Rawal%20Enclave'); ok(r.body.results[0].city === 'Islamabad' && r.body.results[0].country === 'PK', 'address search returns country');
 r = await api('/api/reverse?lat=33.62&lng=73.11'); ok(r.body.label === 'Rawal Enclave, Islamabad' && r.body.country === 'PK', 'reverse geocode area label + country');
 
