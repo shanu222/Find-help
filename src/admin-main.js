@@ -32,5 +32,9 @@ const catName = (id) => CAT_OVERRIDES[id]?.name || CAT[id]?.name || id;
 const render = () => { closeSheet(); viewAdmin({ view, esc, toast, sheet, closeSheet, api, session, render, setConfig, cfg, catName }); document.title = `Admin · ${cfg.settings.appName || 'Nearby'}`; };
 window.addEventListener('hashchange', render);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
-loadConfig(() => {}).finally(render);
-render();
+// Any unexpected error is shown on the page (instead of a blank screen), so it can be reported.
+const showError = (msg) => { const box = document.querySelector('#adbody') || view; if (box && !box.querySelector('.aderr')) box.insertAdjacentHTML('afterbegin', `<div class="box aderr"><h2>⚠️ Something went wrong</h2><p>${esc(msg)}</p><button class="btn primary" onclick="location.reload()">Reload</button></div>`); };
+window.addEventListener('error', (e) => showError(e.message || 'Script error'));
+window.addEventListener('unhandledrejection', (e) => showError((e.reason && e.reason.message) || String(e.reason)));
+// Wait briefly for the latest settings (name, colours), then draw once.
+Promise.race([loadConfig(() => {}), new Promise((r) => setTimeout(r, 3000))]).finally(render);

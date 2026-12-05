@@ -36,12 +36,18 @@ export function viewAdmin(ctx) {
 
   const tab = (location.hash.replace(/^#\/?(admin\/)?/, '').split('/')[0] || 'dash').split('?')[0];
   view.innerHTML = `<div class="admin"><aside class="adnav">${TABS.map(([id, ic, name]) => `<a href="#/${id}" class="${id === tab ? 'on' : ''}"><span>${ic}</span>${name}</a>`).join('')}<a href="/" target="_blank" rel="noopener">↗ Open the app</a><button type="button" class="adout" data-signout>↩ Sign out</button></aside>
-    <section class="adbody" id="adbody"><div class="skel"></div></section></div>`;
+    <section class="adbody" id="adbody"><div class="adloading"><span class="spin"></span> Loading…</div></section></div>`;
   const body = $('#adbody');
   view.querySelector('[data-signout]').onclick = async () => { try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { /* offline */ } setSession(null, null); render(); };
   // lookups stay inside this page's body, so a slow tab finishing after the admin moved on can't touch the new page
   $ = (s, r = body) => r.querySelector(s); $$ = (s, r = body) => [...r.querySelectorAll(s)];
-  const fail = (e) => { body.innerHTML = `<div class="empty"><b>Couldn't load</b><p>${esc(e.message)}</p></div>`; };
+  const fail = (e) => {
+    if (e && e.status === 401) { render(); return; } // signed out: show the sign-in form
+    body.innerHTML = `<div class="box aderr"><h2>⚠️ Couldn't load this page</h2><p>${esc(e && e.message ? e.message : String(e))}</p>
+      <p class="muted" style="font-size:13px">Server: ${esc(window.NB_API || '(not set: add API_URL in Vercel and redeploy)')}${e && e.status ? ` · error ${e.status}` : ''}${e && e.code ? ` · ${esc(e.code)}` : ''}</p>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn primary" data-retry>Try again</button><a class="btn" href="${esc((window.NB_API || '') + '/api/health')}" target="_blank" rel="noopener">Check server</a></div></div>`;
+    const r = body.querySelector('[data-retry]'); if (r) r.onclick = () => render();
+  };
   const head = (title, sub = '', right = '') => `<div class="adhead"><div><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div>${right}</div>`;
 
   // ---------- settings editor shared by several tabs ----------

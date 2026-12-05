@@ -351,3 +351,7 @@ select.inp { appearance: auto; background: var(--card); }
 .linkbtn { color: var(--brand-d); font-weight: 700; font-size: 14px; padding: 6px 2px; } .linkbtn:disabled { color: var(--muted); }
 .codein { text-align: center; font-size: 26px; letter-spacing: 10px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .vbanner { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border-color: var(--brand); background: var(--brand-l); }
+.adloading { display: flex; align-items: center; gap: 10px; padding: 30px 4px; color: var(--muted); font-weight: 600; }
+.aderr { border-color: #f3b4b4; } .aderr h2 { margin-top: 0; }
+.adnav .adout { display: flex; align-items: center; gap: 6px; flex: none; padding: 8px 12px; border-radius: 10px; font-weight: 600; font-size: 14px; color: var(--ink2); text-align: left; }
+.adnav .adout:hover, .adnav a:hover { background: var(--bg); }

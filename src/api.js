@@ -14,16 +14,23 @@ export class ApiError extends Error { constructor(msg, status, code) { super(msg
 export async function api(path, { method = 'GET', body, raw, signal } = {}) {
   if (!API) throw new ApiError('The Nearby server is not connected in this preview.', 0, 'no_api');
   let res;
+  // give up after 25 s, so a sleeping or broken server shows a message instead of loading forever
+  const ctl = new AbortController(); let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, raw ? 60000 : 25000);
+  if (signal) { if (signal.aborted) ctl.abort(); else signal.addEventListener('abort', () => ctl.abort(), { once: true }); }
   try {
     res = await fetch(API + path, {
-      method, signal,
+      method, signal: ctl.signal,
       headers: { ...(raw ? { 'Content-Type': raw.type || 'image/jpeg' } : body ? { 'Content-Type': 'application/json' } : {}), ...(session.token ? { Authorization: 'Bearer ' + session.token } : {}) },
       body: raw || (body ? JSON.stringify(body) : undefined),
     });
   } catch (e) {
+    clearTimeout(timer);
+    if (timedOut) throw new ApiError('The server is taking too long to answer. Please try again in a moment.', 0, 'timeout');
     if (e.name === 'AbortError') throw e;
-    throw new ApiError('No internet connection. Check your connection and try again.', 0, 'offline');
+    throw new ApiError('Could not reach the server. Check your internet connection and try again.', 0, 'offline');
   }
+  clearTimeout(timer);
   let j = {}; try { j = await res.json(); } catch (e) { /* empty */ }
   if (res.status === 401 && session.token && path !== '/api/auth/login') setSession(null, null);
   if (!res.ok) throw new ApiError(j.message || 'Something went wrong. Please try again.', res.status, j.error);
