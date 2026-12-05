@@ -8,7 +8,7 @@
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 15px; line-height: 1.45; }
-body { min-height: 100dvh; overscroll-behavior-y: none; }
+body { min-height: 100vh; min-height: 100dvh; overscroll-behavior-y: none; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
 input, select, textarea { font: inherit; color: inherit; }
@@ -35,7 +35,7 @@ h1, h2, h3 { font-family: var(--head); letter-spacing: -.01em; margin: 0; }
 .bottomnav a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; font-weight: 600; color: var(--muted); }
 .bottomnav a.on { color: var(--brand); }
 .bottomnav a.add b { width: 46px; height: 46px; margin-top: -18px; border-radius: 16px; display: grid; place-items: center; font-size: 28px; font-weight: 400; color: #fff; background: linear-gradient(140deg, var(--brand), var(--brand-shade, #077256)); box-shadow: 0 8px 18px color-mix(in srgb, var(--brand) 40%, transparent); }
-#view { display: block; padding-bottom: calc(var(--navh) + var(--sab) + 18px); outline: none; min-height: calc(100dvh - var(--toph)); }
+#view { display: block; padding-bottom: calc(var(--navh) + var(--sab) + 18px); outline: none; min-height: calc(100vh - var(--toph)); min-height: calc(100dvh - var(--toph)); }
 @media (min-width: 900px) {
   .topnav { display: flex; } .locbtn { margin-left: 18px; max-width: 320px; } .bottomnav { display: none; }
   #view { padding-bottom: 40px; }
@@ -85,7 +85,7 @@ textarea.inp { min-height: 96px; resize: vertical; }
 
 /* result cards */
 .list { display: grid; gap: 12px; }
-@media (min-width: 720px) { .list.grid2 { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 720px) { .list.grid2 { grid-template-columns: 1fr 1fr; } .list.grid2 > .empty { grid-column: 1 / -1; } }
 .card { display: flex; gap: 12px; padding: 12px; border-radius: var(--r); background: var(--card); box-shadow: var(--shadow); position: relative; transition: transform .1s; }
 .card:active { transform: scale(.99); }
 .card .ph { width: 86px; height: 86px; border-radius: 14px; flex: none; overflow: hidden; background: var(--brand-l); display: grid; place-items: center; font-size: 36px; }
@@ -117,7 +117,7 @@ textarea.inp { min-height: 96px; resize: vertical; }
 .chip.on { background: var(--brand); border-color: var(--brand); color: #fff; }
 .split { display: grid; gap: 14px; }
 .mapbox { height: 52vh; min-height: 300px; border-radius: var(--r); overflow: hidden; box-shadow: var(--shadow); background: #e8efe9; position: relative; z-index: 1; }
-@media (min-width: 900px) { .split.withmap { grid-template-columns: 1fr 1fr; align-items: start; } .split.withmap .mapbox { position: sticky; top: calc(var(--toph) + 14px); height: calc(100dvh - var(--toph) - 40px); } }
+@media (min-width: 900px) { .split.withmap { grid-template-columns: 1fr 1fr; align-items: start; } .split.withmap .mapbox { position: sticky; top: calc(var(--toph) + 14px); height: calc(100vh - var(--toph) - 40px); height: calc(100dvh - var(--toph) - 40px); } }
 .fullmap { position: fixed; left: 0; right: 0; top: calc(var(--toph) + var(--sat)); bottom: calc(var(--navh) + var(--sab)); z-index: 5; }
 @media (min-width: 900px) { .fullmap { bottom: 0; } }
 .mapbar { position: absolute; z-index: 500; left: 12px; right: 12px; top: 12px; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
@@ -198,7 +198,7 @@ textarea.inp { min-height: 96px; resize: vertical; }
 .sheet-bg { position: fixed; inset: 0; z-index: 60; background: rgba(10,20,16,.45); display: flex; align-items: flex-end; justify-content: center; animation: fade .2s; }
 @media (min-width: 640px) { .sheet-bg { align-items: center; padding: 20px; } }
 @keyframes fade { from { opacity: 0; } }
-.sheet { width: min(560px, 100%); max-height: 88dvh; overflow: auto; background: var(--card); border-radius: 24px 24px 0 0; padding: 10px 18px calc(18px + var(--sab)); animation: sup .25s cubic-bezier(.2,.9,.3,1); box-shadow: var(--shadow-lg); }
+.sheet { width: min(560px, 100%); max-height: 88vh; max-height: 88dvh; overflow: auto; background: var(--card); border-radius: 24px 24px 0 0; padding: 10px 18px calc(18px + var(--sab)); animation: sup .25s cubic-bezier(.2,.9,.3,1); box-shadow: var(--shadow-lg); }
 @media (min-width: 640px) { .sheet { border-radius: 24px; } }
 @keyframes sup { from { transform: translateY(40px); opacity: .6; } }
 .sheet .grab { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto 10px; }
@@ -317,3 +317,31 @@ select.inp { appearance: auto; background: var(--card); }
 .mini b { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mini small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :root[data-theme=dark] .card .acts a.wa, :root[data-theme=dark] .reply-card .acts a.wa { background: #12301f; color: #8fe0ad; }
 :root[data-theme=dark] .badge.osm { background: #1f2540; color: #aab6ff; } :root[data-theme=dark] .badge.go { background: #3a2a10; color: #ffcf80; }
+
+/* ---------- every screen size ---------- */
+/* very small phones (Galaxy Fold folded, iPhone SE 1st gen) */
+@media (max-width: 360px) {
+  .wrap { padding: 0 12px; } .pagehead h1 { font-size: 19px; } .hero h1 { font-size: 26px; }
+  .topbar { gap: 6px; padding-left: 10px; padding-right: 10px; } .brand { font-size: 17px; } .brand .logo { width: 30px; height: 30px; }
+  .locbtn { padding: 0 10px; font-size: 12px; } .helpcard { gap: 10px; padding: 12px; } .hc-ic { width: 40px; height: 40px; font-size: 20px; }
+  .btn { padding: 0 14px; } .sheet { padding-left: 14px; padding-right: 14px; } .adbody { padding: 12px 10px 120px; }
+}
+@media (max-width: 300px) { .brand b { display: none; } .locbtn { max-width: none; flex: 1; } .cats { grid-template-columns: repeat(3, 1fr); } }
+/* phones on their side and other short screens: use the top menu, give the content the height */
+@media (max-height: 520px) and (min-width: 600px) {
+  :root { --toph: 52px; }
+  .topnav { display: flex; } .topnav a { padding: 6px 8px; font-size: 13px; } .topnav .btn { padding: 0 10px; }
+  .locbtn { margin-left: 10px; max-width: 220px; } .bottomnav { display: none; }
+  #view { padding-bottom: 24px; } .fullmap { bottom: 0; } .wizfoot { position: static; background: none; }
+  #toasts { bottom: 16px; } .adsave { bottom: 12px; } .sheet { max-height: 94vh; max-height: 94dvh; }
+  .hero { padding-top: 10px; } .adnav { top: var(--toph); }
+}
+@media (max-height: 420px) { .sheet-bg { align-items: stretch; padding: 8px; } .sheet { border-radius: 18px; max-height: none; } }
+@media (min-width: 900px) { .split:not(.withmap) > .list { grid-template-columns: 1fr 1fr; } .split:not(.withmap) > .list > .empty { grid-column: 1 / -1; } }
+/* large and very large screens: wider content, header lined up with it, slightly bigger text */
+@media (min-width: 1500px) { .wrap { width: min(1320px, 100%); } .list.grid2, .split:not(.withmap) > .list { grid-template-columns: repeat(3, 1fr); } }
+@media (min-width: 1800px) { html { font-size: 16px; } html, body { font-size: 16px; } .wrap { width: min(1480px, 100%); } .adbody { max-width: 1400px; } }
+@media (min-width: 1500px) { .topbar { padding-left: max(16px, calc((100vw - 1320px) / 2 + 16px)); padding-right: max(16px, calc((100vw - 1320px) / 2 + 16px)); } }
+@media (min-width: 1800px) { .topbar { padding-left: max(16px, calc((100vw - 1480px) / 2 + 16px)); padding-right: max(16px, calc((100vw - 1480px) / 2 + 16px)); } }
+/* touch screens: comfortable tap targets */
+@media (pointer: coarse) { .chip { min-height: 38px; } .acts a, .reply-card .acts a { min-height: 36px; } }

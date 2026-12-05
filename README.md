@@ -87,6 +87,7 @@ node tests/seed.mjs    # demo listings in Pakistan and London for the browser te
 npm run test:e2e       # 89 browser checks (server + tests/mock-osm.mjs running)
 python3 tests/admin_e2e.py  # 46 admin panel checks
 python3 tests/features_e2e.py  # 28 checks: photo help, requests, available now, rails, dark mode
+python3 tests/responsive_audit.py  # every page on 11 screen sizes, 280px to 2560px and landscape
 ```
 
 See `docs/DEPLOYMENT.md` for Railway, Vercel and Cloudflare R2, and `docs/ANDROID.md` for the APK/AAB.
