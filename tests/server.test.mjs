@@ -159,6 +159,10 @@ r = await api('/api/auth/register', { method: 'POST', body: { name: 'Late', emai
 await api('/api/admin/settings', { method: 'PUT', token: TA, body: { maintenance: { on: true, text: 'Back at 5pm' } } });
 r = await api('/api/businesses', { method: 'POST', token: T2, body: base }); ok(r.status === 503 && r.body.message === 'Back at 5pm', 'maintenance blocks changes');
 r = await api('/api/nearby?lat=33.63&lng=73.12&radius=5'); ok(r.status === 200, 'maintenance still allows browsing');
+r = await api('/api/admin/settings', { method: 'PUT', token: TA, body: { map: { tileUrl: 'https://api.maptiler.com/maps/streets-v2/{z}/{x}/{y}.png?key=abc', attribution: '<b>© MapTiler</b>' } } });
+ok(r.body.settings.map.tileUrl.includes('maptiler') && r.body.settings.map.attribution === 'b© MapTiler/b', 'admin sets map tiles (credit cleaned)');
+r = await api('/api/admin/settings', { method: 'PUT', token: TA, body: { map: { tileUrl: 'javascript:alert(1)/{z}/{x}/{y}' } } }); ok(r.body.settings.map.tileUrl === '', 'unsafe tile address rejected');
+r = await api('/api/admin/settings', { method: 'PUT', token: TA, body: { map: { tileUrl: 'https://tiles.example.com/no-placeholders.png' } } }); ok(r.body.settings.map.tileUrl === '', 'tile address needs {z} {x} {y}');
 r = await api('/api/admin/settings/reset', { method: 'POST', token: TA }); ok(r.body.settings.appName === 'Nearby' && !r.body.settings.maintenance.on, 'reset settings to defaults');
 // listings + users
 r = await api('/api/admin/businesses?q=ali', { token: TA }); ok(r.body.results.length >= 1 && r.body.results[0].owner.email, 'admin searches listings');

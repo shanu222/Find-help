@@ -2,12 +2,21 @@
 import L from 'leaflet';
 import { CAT } from '../shared/categories.js';
 
-const TILE = window.NB_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-const ATTR = window.NB_TILE_ATTR || '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
+import { cfg } from './config.js';
+const OSM = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
+const escA = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// Map tiles: admin panel setting first, then the build's TILE_URL, then OpenStreetMap.
+function tiles() {
+  const m = cfg.settings.map || {};
+  if (m.tileUrl) return { url: m.tileUrl, attr: m.attribution ? escA(m.attribution) : OSM_ATTR };
+  if (window.NB_TILE_URL) return { url: window.NB_TILE_URL, attr: window.NB_TILE_ATTR || OSM_ATTR };
+  return { url: OSM, attr: OSM_ATTR };
+}
 
 export function makeMap(el, { lat, lng, zoom = 14, interactive = true } = {}) {
   const map = L.map(el, { fadeAnimation: false, markerZoomAnimation: false, zoomControl: interactive, attributionControl: true, dragging: interactive, scrollWheelZoom: interactive, doubleClickZoom: interactive, touchZoom: interactive, keyboard: interactive, tap: interactive });
-  L.tileLayer(TILE, { maxZoom: 19, attribution: ATTR, crossOrigin: true }).addTo(map);
+  const t = tiles(); L.tileLayer(t.url, { maxZoom: 19, attribution: t.attr, crossOrigin: true }).addTo(map);
   map.setView([lat, lng], zoom);
   map.attributionControl.setPrefix(false);
   setTimeout(() => { if (!map._nbGone) map.invalidateSize(); }, 50);

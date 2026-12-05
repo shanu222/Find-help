@@ -80,7 +80,7 @@ export function viewAdmin(ctx) {
     },
 
     async app() {
-      await loadSettings();
+      await loadSettings(); S.map = S.map || { tileUrl: '', attribution: '' };
       body.innerHTML = head('App & branding', 'Name, colours, texts and the announcement bar. Changes reach the website and the Android app on their next start, no new build needed.') + `<div class="box">
         ${field('appName', 'App name', { maxlen: 40 })}${field('tagline', 'Tagline (browser tab and share text)', { maxlen: 80 })}
         <div class="field"><label>Brand colour</label><div class="row" style="gap:10px"><input type="color" data-k="brandColor" value="${esc(S.brandColor)}" style="width:56px;height:44px;border:0;background:none"><span class="muted">${esc(S.brandColor)}</span></div></div>
@@ -88,6 +88,9 @@ export function viewAdmin(ctx) {
         ${field('whatsappGreeting', 'WhatsApp greeting', { maxlen: 200, help: '{name} = business name, {app} = app name' })}${field('contactEmail', 'Contact email shown in the app', { type: 'email', maxlen: 120 })}</div>
         <div class="box"><h2>Announcement bar</h2>${field('banner.on', 'Show the announcement bar', { type: 'bool' })}${field('banner.text', 'Text', { maxlen: 200, ph: 'e.g. Ramadan timings: many shops open after Iftar' })}${field('banner.link', 'Link (optional)', { maxlen: 300, ph: 'https://… or #/c/restaurant' })}
         ${field('banner.tone', 'Style', { type: 'select', options: [['info', 'Brand colour'], ['ok', 'Green'], ['warn', 'Orange (warning)']] })}</div>
+        <div class="box"><h2>Map tiles</h2><p class="muted" style="margin-top:0">Leave empty to use free OpenStreetMap tiles. For heavy traffic, paste a provider's address, e.g. MapTiler: <code>https://api.maptiler.com/maps/streets-v2/{z}/{x}/{y}.png?key=YOUR_KEY</code></p>
+          ${field('map.tileUrl', 'Tile address (https, with {z} {x} {y})', { maxlen: 400, ph: 'https://api.maptiler.com/maps/streets-v2/{z}/{x}/{y}.png?key=…' })}${field('map.attribution', 'Credit shown on the map', { maxlen: 200, ph: '© MapTiler © OpenStreetMap contributors' })}
+          <small class="muted">The key in this address is visible to visitors (that's normal for map tiles); restrict it to your domains in the provider's dashboard.</small></div>
         <div class="box"><h2>Maintenance mode</h2>${field('maintenance.on', 'Turn on maintenance mode', { type: 'bool', help: 'Visitors see the message below. You can still use the admin panel.' })}${field('maintenance.text', 'Message', { type: 'area', rows: 2, max: 300 })}</div>${saveBar()}`;
       bindFields(body); bindSave();
     },

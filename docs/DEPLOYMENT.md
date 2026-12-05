@@ -53,6 +53,7 @@ PUBLIC_URL=https://YOUR-APP.vercel.app
 5. Check country detection: open `https://YOUR-APP.vercel.app/api/where`. It should show your country, for example `{"country":"PK"}`. This small Vercel function (`api/where.js`) is deployed automatically; the app uses it on first open, before the user shares a location. The Android app calls it through `PUBLIC_URL`.
 
 ### Map tiles (when you grow)
+Easiest: paste the tile address in **Admin → App & branding → Map tiles** (no redeploy). The Vercel variables below are the fallback used when the admin field is empty.
 By default the map uses OpenStreetMap's free tiles, which is fine for testing and light use. OpenStreetMap asks heavy users to use a tile provider. When traffic grows, create a free key at MapTiler or Stadia Maps and set these in Vercel:
 ```
 TILE_URL=https://api.maptiler.com/maps/streets-v2/{z}/{x}/{y}.png?key=YOUR_KEY
@@ -72,7 +73,7 @@ Open `https://YOUR-APP.vercel.app/#/admin` and sign in with `ADMIN_EMAIL` and `A
 | Section | What you can change |
 |---|---|
 | Dashboard | Users, listings, views, reviews, reports, AI use, listings by country and category |
-| App & branding | App name, tagline, brand colour, home texts, WhatsApp greeting, contact email, announcement bar, maintenance mode |
+| App & branding | App name, tagline, brand colour, home texts, WhatsApp greeting, contact email, announcement bar, map tiles (e.g. MapTiler key), maintenance mode |
 | Features & limits | Sign-ups, new listings, reviews, OpenStreetMap places, AI search, AI writing; photos per listing, listings per user, reports before auto-hide, AI searches per hour, extra AI instructions |
 | Categories | Rename, re-icon or hide any category; choose the Popular list; add new categories with search words and map tags |
 | Listings | Search, open, edit, verify (blue tick), feature (⭐ on the home page), hide, restore, delete |

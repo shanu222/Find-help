@@ -42,6 +42,7 @@ with sync_playwright() as p:
     pg.fill('[data-k=appName]', 'Nearby Test'); pg.fill('[data-k=heroTitle]', 'Get help'); pg.fill('[data-k=heroHighlight]', 'fast')
     pg.evaluate("const i=document.querySelector('[data-k=brandColor]'); i.value='#6a1b9a'; i.dispatchEvent(new Event('input'))")
     pg.click('[data-k="banner.on"]'); pg.fill('[data-k="banner.text"]', 'Welcome to our new app!')
+    pg.fill('[data-k="map.tileUrl"]', 'https://tiles.example.com/{z}/{x}/{y}.png?key=test'); pg.fill('[data-k="map.attribution"]', '© Example Maps')
     pg.click('[data-save]'); check(wait_for(pg, "document.querySelector('#toasts').innerText.includes('Saved')"), 'branding saved')
     check(wait_for(pg, "document.querySelector('.brand b').textContent === 'Nearby Test'"), 'admin sees the new name at once')
     pg.screenshot(path=f'{SHOTS}/a2-branding.png')
@@ -50,6 +51,7 @@ with sync_playwright() as p:
     check(wait_for(v, "!document.querySelector('#banner').hidden && document.querySelector('#banner').innerText.includes('Welcome to our new app')"), 'announcement bar shown to visitors')
     check(wait_for(v, "getComputedStyle(document.documentElement).getPropertyValue('--brand').trim() === '#6a1b9a'"), 'brand colour applied')
     check(wait_for(v, "document.querySelector('.hero h1').innerText.startsWith('Get help')"), 'home title changed')
+    v.goto(URL + '#/map'); check(wait_for(v, "!!document.querySelector('.leaflet-tile[src^=\"https://tiles.example.com/\"]') && document.querySelector('.leaflet-control-attribution').innerText.includes('Example Maps')"), 'map tiles from the admin panel')
     v.screenshot(path=f'{SHOTS}/a3-visitor-branded.png'); vc.close()
 
     # categories

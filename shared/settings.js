@@ -19,6 +19,7 @@ export const DEFAULT_SETTINGS = {
   categories: { overrides: {}, custom: [] }, // overrides: { id: { name, icon, hidden } }
   pages: { about: '', privacy: '', terms: '' }, // empty = built-in text
   ai: { instructions: '' }, // extra instructions added to every AI request
+  map: { tileUrl: '', attribution: '' }, // empty = the build's TILE_URL, or OpenStreetMap
 };
 
 const str = (v, max, d = '') => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').slice(0, max) : d);
@@ -26,6 +27,8 @@ const bool = (v, d) => (typeof v === 'boolean' ? v : d);
 const int = (v, lo, hi, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 const color = (v, d) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : d);
 const link = (v) => { const s = str(v, 300).trim(); return /^(https?:\/\/|#\/)/i.test(s) ? s : ''; };
+// Map tile address: https only, with {z}, {x} and {y} (e.g. MapTiler, Stadia, Thunderforest).
+const tileUrl = (v) => { const s = str(v, 400).trim(); return /^https:\/\/[^\s"'<>]+$/i.test(s) && s.includes('{z}') && s.includes('{x}') && s.includes('{y}') ? s : ''; };
 const slug = (v) => str(v, 40).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 /** Merges a (partial) admin edit over the current settings, keeping only known keys with valid values. */
@@ -49,6 +52,7 @@ export function cleanSettings(input, base = DEFAULT_SETTINGS, knownCategoryIds =
     categories: { overrides: {}, custom: [] },
     pages: { about: str(sub('pages').about, 20000, b.pages.about), privacy: str(sub('pages').privacy, 20000, b.pages.privacy), terms: str(sub('pages').terms, 20000, b.pages.terms) },
     ai: { instructions: str(sub('ai').instructions, 2000, b.ai.instructions) },
+    map: { tileUrl: sub('map').tileUrl !== undefined ? tileUrl(sub('map').tileUrl) : (b.map || DEFAULT_SETTINGS.map).tileUrl, attribution: str(sub('map').attribution ?? (b.map || DEFAULT_SETTINGS.map).attribution, 200).replace(/[<>"]/g, '') },
   };
   for (const k of Object.keys(DEFAULT_SETTINGS.features)) out.features[k] = bool(sub('features')[k], b.features[k]);
   const L = sub('limits');
