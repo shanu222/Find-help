@@ -75,8 +75,9 @@ Open `https://YOUR-APP.vercel.app/#/admin` and sign in with `ADMIN_EMAIL` and `A
 | App & branding | App name, tagline, brand colour, home texts, WhatsApp greeting, contact email, announcement bar, maintenance mode |
 | Features & limits | Sign-ups, new listings, reviews, OpenStreetMap places, AI search, AI writing; photos per listing, listings per user, reports before auto-hide, AI searches per hour, extra AI instructions |
 | Categories | Rename, re-icon or hide any category; choose the Popular list; add new categories with search words and map tags |
-| Listings | Search, open, edit, verify (blue tick), hide, restore, delete |
+| Listings | Search, open, edit, verify (blue tick), feature (⭐ on the home page), hide, restore, delete |
 | Users | Search, make or remove admins, suspend (signs out and hides their listings), delete |
+| Requests | Problems people posted for nearby pros: hide, restore or delete |
 | Reports | Reported listings: restore, hide or delete |
 | AI models | Add, test, enable or disable, prioritise, replace or remove API keys for OpenAI, Anthropic (Claude), Google Gemini, Groq, Mistral, DeepSeek, xAI, OpenRouter, Together, Perplexity or any OpenAI-compatible service |
 | Pages | About, Privacy policy and Terms of use, with simple formatting |
@@ -84,6 +85,8 @@ Open `https://YOUR-APP.vercel.app/#/admin` and sign in with `ADMIN_EMAIL` and `A
 | Security | Change the admin password; log of admin changes |
 
 **How changes reach the apps:** the website and the Android app download the settings from `/api/config` every time they start (and keep a copy for offline use). So changes appear on the next open, with no new build and no Play Store update. Two things live inside the Android package itself and need a new APK/AAB to change: the launcher name and icon under the phone's home screen, and the app ID.
+
+**Photos:** tick **Reads photos** on keys whose model can see images (OpenAI, Claude, Gemini and OpenRouter are ticked by default). Photos are only sent to those keys; if none is set, the app uses the person's words and says so.
 
 **AI keys:** they're encrypted in the database with `AI_KEYS_SECRET`, used only by the server, and only the last 4 characters are ever shown. When at least one key is enabled (and the AI features are on), visitors see "✨ Describe your problem" on the home page and owners get "✨ Write it for me with AI" when adding a listing. If a provider fails, the next enabled key is used.
 

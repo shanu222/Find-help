@@ -6,7 +6,7 @@ import { setSession } from './api.js';
 
 const TABS = [
   ['dash', '📊', 'Dashboard'], ['app', '🎨', 'App & branding'], ['features', '🔧', 'Features & limits'], ['cats', '🗂️', 'Categories'],
-  ['listings', '🏪', 'Listings'], ['users', '👥', 'Users'], ['reports', '⚑', 'Reports'], ['ai', '✨', 'AI models'],
+  ['listings', '🏪', 'Listings'], ['requests', '📣', 'Requests'], ['users', '👥', 'Users'], ['reports', '⚑', 'Reports'], ['ai', '✨', 'AI models'],
   ['pages', '📄', 'Pages'], ['advanced', '🧩', 'Advanced'], ['security', '🔒', 'Security'],
 ];
 const get = (o, path) => path.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
@@ -74,7 +74,7 @@ export function viewAdmin(ctx) {
       body.innerHTML = head('Dashboard', `Signed in as ${esc(session.user.email)}`) + `<div class="tiles">
         ${tile(d.users.total, 'Users', `+${d.users.week} this week`)}${tile(d.listings.active, 'Live listings', `${d.listings.total} total · +${d.listings.week} this week`)}
         ${tile(d.listings.views, 'Listing views')}${tile(d.reviews.total, 'Reviews')}${tile(d.reports.open, 'Reported listings', d.reports.open ? '<a href="#/admin/reports">Review now</a>' : '')}
-        ${tile(d.listings.verified, 'Verified listings')}${tile(d.listings.hidden, 'Hidden listings')}${tile(d.ai.enabled, 'AI keys on', `${d.ai.uses} AI answers`)}</div>
+        ${tile(d.requests.open, 'Open requests', `${d.requests.total} total · ${d.requests.replies} replies`)}${tile(d.listings.verified, 'Verified listings')}${tile(d.listings.hidden, 'Hidden listings')}${tile(d.ai.enabled, 'AI keys on', `${d.ai.uses} AI answers`)}</div>
         <div class="adgrid"><div class="box"><h2>Listings by country</h2>${d.countries.length ? d.countries.map((c) => `<div class="barrow"><span>${countryProfile(c.country).flag} ${esc(countryName(c.country))}</span><b>${c.n}</b></div>`).join('') : '<p class="muted">No listings yet.</p>'}</div>
         <div class="box"><h2>Top categories</h2>${d.categories.length ? d.categories.map((c) => `<div class="barrow"><span>${catIcon(c.category)} ${esc(ctx.catName(c.category) || c.category)}</span><b>${c.n}</b></div>`).join('') : '<p class="muted">No listings yet.</p>'}</div></div>`;
     },
@@ -97,9 +97,12 @@ export function viewAdmin(ctx) {
       body.innerHTML = head('Features & limits', 'Turn parts of the app on or off and set limits.') + `<div class="box"><h2>Features</h2>
         ${field('features.signups', 'New sign-ups', { type: 'bool' })}${field('features.listings', 'People can add listings', { type: 'bool' })}${field('features.reviews', 'Reviews', { type: 'bool' })}
         ${field('features.mapListings', 'Show OpenStreetMap places', { type: 'bool', help: 'Places from the public map, next to listings added in the app.' })}
-        ${field('features.aiSearch', 'AI search ("describe your problem")', { type: 'bool', help: 'Needs at least one AI key in AI models.' })}${field('features.aiWrite', 'AI writes business descriptions', { type: 'bool' })}</div>
+        ${field('features.aiSearch', 'AI search ("describe your problem")', { type: 'bool', help: 'Needs at least one AI key in AI models.' })}${field('features.aiWrite', 'AI writes business descriptions', { type: 'bool' })}
+        ${field('features.aiPhotos', 'AI reads photos of problems', { type: 'bool', help: 'Needs an AI key marked "Reads photos".' })}${field('features.requests', 'Requests: people post a problem, nearby pros reply', { type: 'bool' })}
+        ${field('features.availableNow', '"Available now" badge for businesses and workers', { type: 'bool' })}</div>
         <div class="box"><h2>Limits</h2>${field('limits.maxPhotos', 'Photos per listing', { type: 'number', min: 1, max: 12 })}${field('limits.maxListingsPerUser', 'Listings per user', { type: 'number', min: 1, max: 500 })}
-        ${field('limits.autoHideReports', 'Hide a listing automatically after this many reports', { type: 'number', min: 1, max: 100 })}${field('limits.aiSearchesPerHour', 'AI searches per visitor per hour (0 = off)', { type: 'number', min: 0, max: 1000 })}</div>
+        ${field('limits.autoHideReports', 'Hide a listing automatically after this many reports', { type: 'number', min: 1, max: 100 })}${field('limits.aiSearchesPerHour', 'AI searches per visitor per hour (0 = off)', { type: 'number', min: 0, max: 1000 })}
+        ${field('limits.requestsPerDay', 'Requests a user can post per day', { type: 'number', min: 0, max: 100 })}${field('limits.requestRadiusKm', 'Requests reach pros within (km, or their own travel distance if larger)', { type: 'number', min: 1, max: 100 })}</div>
         <div class="box"><h2>AI instructions</h2>${field('ai.instructions', 'Extra instructions added to every AI request', { type: 'area', rows: 3, max: 2000, ph: 'e.g. Always answer in simple English. Prefer workers who come to the home.' })}</div>${saveBar()}`;
       bindFields(body); bindSave();
     },
@@ -137,24 +140,36 @@ export function viewAdmin(ctx) {
     async listings() {
       const qs = new URLSearchParams(location.hash.split('?')[1] || '');
       body.innerHTML = head('Listings', 'Search, edit, verify, hide or delete any listing.') + `<div class="adform"><input class="inp" id="lq" placeholder="Name, phone, city or owner email" value="${esc(qs.get('q') || '')}">
-        <select class="inp" id="ls" style="max-width:180px">${[['', 'All'], ['active', 'Live'], ['paused', 'Paused'], ['hidden', 'Hidden'], ['reported', 'Reported'], ['verified', 'Verified']].map(([v, l]) => `<option value="${v}" ${qs.get('status') === v ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="btn" id="lgo">Search</button></div><div id="lres"><div class="skel"></div></div>`;
+        <select class="inp" id="ls" style="max-width:180px">${[['', 'All'], ['active', 'Live'], ['paused', 'Paused'], ['hidden', 'Hidden'], ['reported', 'Reported'], ['verified', 'Verified'], ['featured', 'Featured']].map(([v, l]) => `<option value="${v}" ${qs.get('status') === v ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="btn" id="lgo">Search</button></div><div id="lres"><div class="skel"></div></div>`;
       const load = async () => {
         const r = await api(`/api/admin/businesses?q=${encodeURIComponent($('#lq').value)}&status=${$('#ls').value}`);
-        $('#lres').innerHTML = r.results.length ? r.results.map((b) => `<div class="adcard" data-id="${b.id}"><div class="adcard-main"><b>${catIcon(b.category)} ${esc(b.name)}</b> ${b.verified ? '<span class="verified">✔</span>' : ''}
+        $('#lres').innerHTML = r.results.length ? r.results.map((b) => `<div class="adcard" data-id="${b.id}"><div class="adcard-main"><b>${catIcon(b.category)} ${esc(b.name)}</b> ${b.verified ? '<span class="verified">✔</span>' : ''} ${b.featured ? '<span class="badge feat">⭐ Featured</span>' : ''}
           <small>${esc(ctx.catName(b.category))} · ${b.country ? countryProfile(b.country).flag + ' ' : ''}${esc(b.city || '')} · ${esc(b.phone)} · ${b.views} views${b.reports ? ` · <span class="closed">⚑ ${b.reports} reports</span>` : ''}</small>
           <small>Owner: ${esc(b.owner.name)} (${esc(b.owner.email)}) · <span class="${b.status === 'active' ? 'open' : 'closed'}">${b.status}</span></small></div>
-          <div class="adacts"><a class="btn sm" href="#/p/${b.id}">Open</a><button class="btn sm" data-act="edit">Edit</button><button class="btn sm" data-act="verify">${b.verified ? 'Unverify' : 'Verify'}</button>
+          <div class="adacts"><a class="btn sm" href="#/p/${b.id}">Open</a><button class="btn sm" data-act="edit">Edit</button><button class="btn sm" data-act="verify">${b.verified ? 'Unverify' : 'Verify'}</button><button class="btn sm" data-act="feature">${b.featured ? 'Unfeature' : '⭐ Feature'}</button>
           <button class="btn sm" data-act="${b.status === 'hidden' ? 'active' : 'hidden'}">${b.status === 'hidden' ? 'Restore' : 'Hide'}</button><button class="btn sm" data-act="delete" style="color:var(--danger)">Delete</button></div></div>`).join('') : '<p class="muted">No listings found.</p>';
         $('#lres').onclick = async (e) => {
           const b = e.target.closest('[data-act]'); if (!b) return; const card = b.closest('[data-id]'); const id = card.dataset.id; const it = r.results.find((x) => x.id === id);
           const act = b.dataset.act;
           if (act === 'delete') { if (!confirmSheet(`Delete "${it.name}"?`, 'This cannot be undone.', async () => { await api('/api/admin/businesses/' + id, { method: 'DELETE' }); toast('Deleted'); load(); })) return; return; }
           if (act === 'edit') return editListing(it, load);
-          try { await api('/api/admin/businesses/' + id, { method: 'PATCH', body: act === 'verify' ? { verified: !it.verified } : { status: act } }); toast('Updated', 'ok'); load(); } catch (ex) { toast(ex.message, 'bad'); }
+          try { await api('/api/admin/businesses/' + id, { method: 'PATCH', body: act === 'verify' ? { verified: !it.verified } : act === 'feature' ? { featured: !it.featured } : { status: act } }); toast('Updated', 'ok'); load(); } catch (ex) { toast(ex.message, 'bad'); }
         };
       };
       $('#lgo').onclick = load; $('#lq').onkeydown = (e) => { if (e.key === 'Enter') load(); }; $('#ls').onchange = load;
       await load();
+    },
+
+    async requests() {
+      const r = await api('/api/admin/requests');
+      body.innerHTML = head('Requests', 'Problems people posted for nearby pros. Hide anything that breaks the rules.') + (r.results.length ? r.results.map((x) => `<div class="adcard" data-id="${x.id}"><div class="adcard-main"><b>${catIcon(x.category)} ${esc(x.title)}</b>
+        <small>${esc(ctx.catName(x.category))} · ${esc(x.area)} ${x.country ? countryProfile(x.country).flag : ''} · ${x.urgency} · <span class="${x.status === 'open' ? 'open' : 'closed'}">${x.status}</span> · ${x.replies} replies · ${when(x.created_at)}</small>
+        <small>${esc(x.details)}</small><small>By ${esc(x.user.name)} (${esc(x.user.email)})</small></div>
+        <div class="adacts">${x.status === 'hidden' ? '<button class="btn sm" data-act="open">Restore</button>' : '<button class="btn sm" data-act="hidden">Hide</button>'}<button class="btn sm" data-act="delete" style="color:var(--danger)">Delete</button></div></div>`).join('') : '<div class="empty"><span class="big">📣</span><b>No requests yet</b></div>');
+      body.onclick = async (e) => {
+        const b = e.target.closest('[data-act]'); if (!b) return; const id = b.closest('[data-id]').dataset.id;
+        try { if (b.dataset.act === 'delete') await api('/api/admin/requests/' + id, { method: 'DELETE' }); else await api('/api/admin/requests/' + id, { method: 'PATCH', body: { status: b.dataset.act } }); toast('Done', 'ok'); tabs.requests(); } catch (ex) { toast(ex.message, 'bad'); }
+      };
     },
 
     async users() {
@@ -190,23 +205,23 @@ export function viewAdmin(ctx) {
       body.innerHTML = head('AI models', 'Add API keys for any AI provider. The app uses enabled keys in priority order (lowest number first) and moves to the next one if a provider fails. Keys are encrypted on the server and never shown again.') + `
         <div class="box"><h2>Add a key</h2><div class="adform"><select class="inp" id="ai-p">${Object.entries(P).map(([id, p]) => `<option value="${id}">${esc(p.name)}</option>`).join('')}</select>
           <input class="inp" id="ai-m" placeholder="Model"><input class="inp" id="ai-b" placeholder="Base URL (only for Other / custom endpoints)"><input class="inp" id="ai-k" type="password" autocomplete="off" placeholder="API key">
-          <input class="inp" id="ai-l" placeholder="Label (optional)"><input class="inp" id="ai-pr" type="number" min="1" max="1000" value="10" style="max-width:110px" aria-label="Priority"><button class="btn primary" id="ai-add">Add key</button></div>
+          <input class="inp" id="ai-l" placeholder="Label (optional)"><label class="chk"><input type="checkbox" id="ai-v"> Reads photos</label><input class="inp" id="ai-pr" type="number" min="1" max="1000" value="10" style="max-width:110px" aria-label="Priority"><button class="btn primary" id="ai-add">Add key</button></div>
           <small class="muted">Model names change often. Check the provider's website for the current model name and edit it here at any time.</small></div>
-        <div id="ai-list">${r.results.length ? r.results.map((k) => `<div class="adcard" data-id="${k.id}"><div class="adcard-main"><b>${esc(k.providerName)}${k.label ? ' · ' + esc(k.label) : ''}</b> <small>Model <input class="inp sm" data-f="model" value="${esc(k.model)}"> · Priority <input class="inp sm" data-f="priority" type="number" value="${k.priority}" style="width:80px"> · Key ${esc(k.key)}</small>
+        <div id="ai-list">${r.results.length ? r.results.map((k) => `<div class="adcard" data-id="${k.id}"><div class="adcard-main"><b>${esc(k.providerName)}${k.label ? ' · ' + esc(k.label) : ''}</b> <small>Model <input class="inp sm" data-f="model" value="${esc(k.model)}"> · Priority <input class="inp sm" data-f="priority" type="number" value="${k.priority}" style="width:80px"> · Key ${esc(k.key)} · <label class="chk" style="display:inline-flex"><input type="checkbox" data-f="vision" ${k.vision ? 'checked' : ''}> Reads photos</label></small>
           <small>${k.uses} answers · last used ${when(k.last_used)}${k.last_error ? ` · <span class="closed">Last error: ${esc(k.last_error)}</span>` : ''}</small><small class="ai-test"></small></div>
           <div class="adacts"><button class="switch ${k.enabled ? 'on' : ''}" data-act="toggle" aria-label="Enabled" role="switch" aria-checked="${k.enabled}"></button><button class="btn sm" data-act="test">Test</button><button class="btn sm" data-act="save">Save</button><button class="btn sm" data-act="rekey">New key</button><button class="btn sm" data-act="delete" style="color:var(--danger)">Remove</button></div></div>`).join('') : '<div class="empty"><span class="big">✨</span><b>No AI keys yet</b><p>Add one above to turn on AI search and AI writing in the app.</p></div>'}</div>`;
-      const fill = () => { const p = P[$('#ai-p').value]; $('#ai-m').value = p.model; $('#ai-b').placeholder = p.base ? `Default: ${p.base}` : 'Base URL, e.g. https://api.example.com/v1 (required)'; };
+      const fill = () => { const p = P[$('#ai-p').value]; $('#ai-m').value = p.model; $('#ai-v').checked = !!p.vision; $('#ai-b').placeholder = p.base ? `Default: ${p.base}` : 'Base URL, e.g. https://api.example.com/v1 (required)'; };
       $('#ai-p').onchange = fill; fill();
       $('#ai-add').onclick = async (e) => {
         e.target.disabled = true;
-        try { await api('/api/admin/ai', { method: 'POST', body: { provider: $('#ai-p').value, model: $('#ai-m').value, base_url: $('#ai-b').value, key: $('#ai-k').value, label: $('#ai-l').value, priority: +$('#ai-pr').value } }); toast('Key added. Press Test to check it.', 'ok'); refreshConfig(); tabs.ai(); }
+        try { await api('/api/admin/ai', { method: 'POST', body: { provider: $('#ai-p').value, model: $('#ai-m').value, base_url: $('#ai-b').value, key: $('#ai-k').value, label: $('#ai-l').value, vision: $('#ai-v').checked, priority: +$('#ai-pr').value } }); toast('Key added. Press Test to check it.', 'ok'); refreshConfig(); tabs.ai(); }
         catch (ex) { toast(ex.message, 'bad'); e.target.disabled = false; }
       };
       $('#ai-list').onclick = async (e) => {
         const b = e.target.closest('[data-act]'); if (!b) return; const card = b.closest('[data-id]'); const id = card.dataset.id; const k = r.results.find((x) => x.id === id);
         try {
           if (b.dataset.act === 'toggle') { await api('/api/admin/ai/' + id, { method: 'PATCH', body: { enabled: !k.enabled } }); refreshConfig(); return tabs.ai(); }
-          if (b.dataset.act === 'save') { await api('/api/admin/ai/' + id, { method: 'PATCH', body: { model: $('[data-f="model"]', card).value, priority: +$('[data-f="priority"]', card).value } }); toast('Saved', 'ok'); return tabs.ai(); }
+          if (b.dataset.act === 'save') { await api('/api/admin/ai/' + id, { method: 'PATCH', body: { model: $('[data-f="model"]', card).value, priority: +$('[data-f="priority"]', card).value, vision: $('[data-f="vision"]', card).checked } }); toast('Saved', 'ok'); return tabs.ai(); }
           if (b.dataset.act === 'test') { const out = $('.ai-test', card); out.innerHTML = '<span class="spin"></span> Testing…'; const t = await api(`/api/admin/ai/${id}/test`, { method: 'POST' }); out.innerHTML = t.ok ? `<span class="open">✓ Works (${t.ms} ms): ${esc(t.reply)}</span>` : `<span class="closed">✗ ${esc(t.error)}</span>`; return; }
           if (b.dataset.act === 'rekey') {
             const el = sheet('<h2>Replace API key</h2><div class="field"><input class="inp" id="rk" type="password" autocomplete="off" placeholder="New API key"></div><button class="btn primary wide" data-a="ok">Save new key</button>', { onAction: async (a) => { if (a !== 'ok') return; try { await api('/api/admin/ai/' + id, { method: 'PATCH', body: { key: el.querySelector('#rk').value } }); closeSheet(); toast('Key replaced', 'ok'); tabs.ai(); } catch (ex) { toast(ex.message, 'bad'); } } });

@@ -4,6 +4,13 @@ Nearby helps people in any country find electricians, plumbers, mechanics, hotel
 
 Built by Resilience Technologies Labs.
 
+## Get help with any problem
+- **Snap, speak or type:** take a photo of the problem (leaking pipe, broken socket, flat tyre…), speak it, or type it in any language. AI works out the problem, how urgent it is, safe things to do while waiting, and the right kind of pro, then lists the nearest ones straight away (available and open first). An emergency shows a clear safety warning. Without an AI key, typed problems still work by matching words on the device.
+- **Ask nearby pros:** post the problem (with a photo); pros in that category nearby get it under **Jobs near me**, with a badge, and reply with a time and price. The requester sees replies under **My requests** with Call and WhatsApp buttons. Their own phone number is never shown.
+- **Available now:** businesses and workers switch on a green badge for 2, 4 or 8 hours and appear first; customers can filter by it.
+- **Home rails:** Available now, Featured (set by the admin), Top rated near you and Recently viewed.
+- **Dark mode:** automatic, or chosen in Account → Appearance.
+
 ## Admin panel and AI
 - **Admin panel** at `/#/admin`: change the app name, colours, texts, announcement bar, maintenance mode, features, limits, categories, pages and every other setting; manage listings, users and reports; see stats. Changes reach the website and the Android app on their next start, with no new build.
 - **AI from any provider:** add or remove API keys for OpenAI, Anthropic (Claude), Google Gemini, Groq, Mistral, DeepSeek, xAI, OpenRouter, Together, Perplexity or any OpenAI-compatible service. Keys are encrypted and tried in priority order with automatic fallback.
@@ -75,10 +82,11 @@ When the app opens it works out the country (device language, then the visitor's
 npm install
 npm run build          # -> dist/  (set API_URL to your Railway URL)
 npm start              # API server (needs DATABASE_URL, TOKEN_PEPPER)
-npm test               # 107 server checks (needs PostgreSQL)
+npm test               # 137 server checks (needs PostgreSQL)
 node tests/seed.mjs    # demo listings in Pakistan and London for the browser test
 npm run test:e2e       # 89 browser checks (server + tests/mock-osm.mjs running)
 python3 tests/admin_e2e.py  # 46 admin panel checks
+python3 tests/features_e2e.py  # 28 checks: photo help, requests, available now, rails, dark mode
 ```
 
 See `docs/DEPLOYMENT.md` for Railway, Vercel and Cloudflare R2, and `docs/ANDROID.md` for the APK/AAB.

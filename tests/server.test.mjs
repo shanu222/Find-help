@@ -192,6 +192,52 @@ r = await api('/api/ai/describe', { method: 'POST', token: T1, body: { name: 'Co
 r = await api(`/api/admin/ai/${K2}`, { method: 'PATCH', token: TA, body: { enabled: false } }); ok(r.body.key.enabled === false, 'disable an AI key');
 for (const k of (await api('/api/admin/ai', { token: TA })).body.results) await api('/api/admin/ai/' + k.id, { method: 'DELETE', token: TA });
 r = await api('/api/ai/search', { method: 'POST', body: { q: 'plumber please' } }); ok(r.status === 503, 'AI off when every key is removed');
+// ---- problem requests, available now, featured, photo AI ----
+r = await api('/api/requests', { method: 'POST', token: T2, body: { category: 'electrician', title: 'Sparks from kitchen socket', details: 'Socket sparks when I plug in the kettle', lat: 33.625, lng: 73.112, area: 'Rawal Enclave', country: 'PK', urgency: 'emergency' } });
+ok(r.status === 201 && r.body.pros >= 1, 'post a request; nearby pros counted');
+const RQ = r.body.request.id;
+r = await api('/api/requests', { method: 'POST', token: T2, body: { category: 'nope', title: 'xx', lat: 1, lng: 1 } }); ok(r.status === 400, 'request needs a real category');
+r = await api('/api/requests/counts', { token: T1 }); ok(r.body.jobs >= 1, 'pro sees a new-jobs count');
+r = await api('/api/requests/nearby', { token: T1 }); const job = r.body.results.find((x) => x.id === RQ);
+ok(job && job.business_id === B1 && !('lat' in job) && !('user_id' in job) && job.urgency === 'emergency', 'pro sees the job without the requester\'s contact or exact location');
+r = await api(`/api/requests/${RQ}/replies`, { method: 'POST', token: T1, body: { business_id: B1, message: 'I can come in 30 minutes', price: 'Rs 1500' } }); ok(r.status === 201, 'pro replies with a price');
+r = await api(`/api/requests/${RQ}/replies`, { method: 'POST', token: T1, body: { business_id: B1, message: 'again please' } }); ok(r.status === 409, 'one reply per listing');
+r = await api(`/api/requests/${RQ}/replies`, { method: 'POST', token: T2, body: { business_id: B1, message: 'hello there' } }); ok(r.status === 400, 'cannot reply to own request');
+r = await api('/api/requests/counts', { token: T2 }); ok(r.body.replies === 1, 'requester gets a new-reply count');
+r = await api('/api/requests/mine', { token: T2 }); const rep = r.body.results.find((x) => x.id === RQ).replies[0];
+ok(rep && rep.business.phone === '+923001234567' && rep.price === 'Rs 1500' && rep.new, 'requester sees the reply with the pro\'s contact');
+r = await api('/api/requests/counts', { token: T2 }); ok(r.body.replies === 0, 'replies marked as seen');
+r = await api('/api/requests/' + RQ, { method: 'PATCH', token: T1, body: { status: 'closed' } }); ok(r.status === 403, 'only the requester closes it');
+r = await api('/api/requests/' + RQ, { method: 'PATCH', token: T2, body: { status: 'closed' } }); ok(r.body.ok, 'requester closes the request');
+r = await api('/api/requests/nearby', { token: T1 }); ok(!r.body.results.some((x) => x.id === RQ), 'closed requests leave the jobs list');
+r = await api('/api/requests', { method: 'POST', token: T2, body: { category: 'electrician', title: 'Fan not working', lat: 51.5, lng: -0.12, area: 'London' } });
+const FAR = r.body.request.id; ok(r.body.pros === 0, 'no pros counted far away');
+r = await api('/api/requests/nearby', { token: T1 }); ok(!r.body.results.some((x) => x.id === FAR), 'far requests not shown to pros');
+r = await api(`/api/requests/${FAR}/replies`, { method: 'POST', token: T1, body: { business_id: B1, message: 'I can help' } }); ok(r.status === 400, 'cannot reply to a far request');
+r = await api('/api/admin/requests', { token: TA }); ok(r.body.results.length >= 2 && r.body.results[0].user.email, 'admin sees requests');
+r = await api('/api/admin/requests/' + FAR, { method: 'PATCH', token: TA, body: { status: 'hidden' } }); ok(r.body.ok, 'admin hides a request');
+r = await api('/api/requests/mine', { token: T2 }); ok(r.body.results.some((x) => x.id === FAR && x.status === 'hidden'), 'requester still sees own hidden request');
+// available now + featured
+r = await api('/api/businesses/' + B1, { method: 'PATCH', token: T1, body: { available_hours: 4 } }); ok(r.body.business.available === true, 'worker marks "Available now"');
+r = await api(`/api/admin/businesses/${B1}`, { method: 'PATCH', token: TA, body: { featured: true } });
+r = await api('/api/nearby?lat=33.63&lng=73.12&radius=5'); const b1 = r.body.results.find((x) => x.id === B1); ok(b1.available && b1.featured, 'nearby shows available + featured');
+r = await api('/api/businesses/' + B1, { method: 'PATCH', token: T1, body: { available_hours: 0 } }); ok(r.body.business.available === false, 'worker turns "Available now" off');
+r = await api('/api/admin/stats', { token: TA }); ok(r.body.requests.total >= 2 && r.body.requests.replies >= 1, 'stats include requests');
+// photo AI: only keys that can read photos get the image
+await api('/api/admin/ai', { method: 'POST', token: TA, body: { provider: 'custom', model: 'text-only', base_url: `http://127.0.0.1:${mp}/ai/ok`, key: 'sk-text-only-0000', priority: 1 } });
+r = await api('/api/config'); ok(r.body.ai.search && !r.body.ai.photos, 'photo help off with only a text model');
+const png = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c4944415408d763f8cfc000000301010018dd8db00000000049454e44ae426082', 'hex');
+const img = Buffer.concat([png, Buffer.alloc(200)]).toString('base64');
+r = await api('/api/ai/search', { method: 'POST', body: { q: 'what is this', image: { data: img } } }); ok(r.status === 200 && r.body.photoSkipped && r.body.categories.includes('plumber'), 'photo skipped (text answer) when no vision model');
+r = await api('/api/ai/search', { method: 'POST', body: { image: { data: img } } }); ok(r.status === 503, 'photo only, no vision model: clear message');
+r = await api('/api/admin/ai', { method: 'POST', token: TA, body: { provider: 'openai', model: 'gpt-vision', base_url: `http://127.0.0.1:${mp}/ai/ok`, key: 'sk-vision-12345678', priority: 50 } }); ok(r.body.key.vision === true, 'OpenAI keys read photos by default');
+r = await api('/api/config'); ok(r.body.ai.photos, 'photo help turns on');
+r = await api('/api/ai/search', { method: 'POST', body: { image: { data: img }, country: 'PK' } });
+const sent = aiCalls.at(-1)[2];
+ok(r.status === 200 && !r.body.photoSkipped && sent.model === 'gpt-vision' && Array.isArray(sent.messages[1].content) && sent.messages[1].content[1].image_url.url.startsWith('data:image/png;base64,'), 'photo sent only to the vision model');
+r = await api('/api/ai/search', { method: 'POST', body: { q: 'x', image: { data: Buffer.from('not an image at all, just text'.repeat(10)).toString('base64') } } }); ok(r.status === 400, 'non-image upload rejected');
+for (const k of (await api('/api/admin/ai', { token: TA })).body.results) await api('/api/admin/ai/' + k.id, { method: 'DELETE', token: TA });
+
 // password + audit
 r = await api('/api/admin/password', { method: 'POST', token: TA, body: { current: 'nope', next: 'New-admin-pass-456' } }); ok(r.status === 400, 'password change needs the current password');
 r = await api('/api/admin/password', { method: 'POST', token: TA, body: { current: 'Admin-pass-123', next: 'New-admin-pass-456' } }); ok(r.body.ok, 'admin changes password');

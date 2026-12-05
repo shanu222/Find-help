@@ -4,7 +4,7 @@ const call = async (path, body, token) => {
   const r = await fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: JSON.stringify(body) });
   const j = await r.json(); if (!r.ok) throw new Error(path + ' ' + JSON.stringify(j)); return j;
 };
-const { token } = await call('/api/auth/register', { name: 'Seed Owner', email: `seed${Date.now()}@example.com`, password: 'password123', country: 'PK' });
+const { token } = await call('/api/auth/register', { name: 'Seed Owner', email: 'seed@example.com', password: 'password123', country: 'PK' });
 const week = { mon: [['09:00', '21:00']], tue: [['09:00', '21:00']], wed: [['09:00', '21:00']], thu: [['09:00', '21:00']], fri: [['09:00', '21:00']], sat: [['10:00', '18:00']], sun: [] };
 const pk = { country: 'PK', tz: 'Asia/Karachi', hours: week, city: 'Islamabad' };
 const list = [

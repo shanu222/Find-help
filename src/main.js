@@ -172,7 +172,8 @@ function merge(own, osm) {
     const dup = own.some((o) => o.name.toLowerCase() === p.name.toLowerCase() && distanceKm(o, p) < 0.2);
     if (!dup) out.push(p);
   }
-  return out.sort((a, b) => (a.distance - (a.source === 'nearby' ? 0.25 : 0)) - (b.distance - (b.source === 'nearby' ? 0.25 : 0)));
+  const boost = (x) => (x.source === 'nearby' ? 0.25 : 0) + (x.featured ? 0.5 : 0) + (x.available ? 0.3 : 0);
+  return out.sort((a, b) => (a.distance - boost(a)) - (b.distance - boost(b)));
 }
 async function fetchNearby({ cat = null, q = '', radius = 10, osm = true, at = here() } = {}) {
   const p = new URLSearchParams({ lat: at.lat, lng: at.lng, radius });
@@ -197,7 +198,7 @@ function cardHtml(it) {
   const phone = it.whatsapp || it.phone;
   return `<article class="card" data-id="${esc(it.id)}">
     <a class="ph" href="${href}" aria-label="${esc(it.name)}">${photo ? `<img src="${esc(photoUrl(photo))}" alt="" loading="lazy">` : catIcon(it.category)}</a>
-    <div class="bd"><a href="${href}"><h3>${esc(it.name)}${it.verified ? ' <span class="verified" title="Verified">✔</span>' : ''}</h3></a>
+    <div class="bd"><a href="${href}"><h3>${esc(it.name)}${it.verified ? ' <span class="verified" title="Verified">✔</span>' : ''}</h3></a>${it.available || it.featured ? `<div class="meta">${it.available ? '<span class="badge live">● Available now</span>' : ''}${it.featured ? '<span class="badge feat">⭐ Featured</span>' : ''}</div>` : ''}
       <div class="meta"><b>${esc(catName(it.category) || c.name)}</b>${it.distance != null ? `<span>${distText(it.distance)}</span>` : ''}${starText(it.rating, it.reviews)}</div>
       <div class="meta">${st.open === true ? `<span class="open">${esc(st.label)}</span>` : st.open === false ? `<span class="closed">${esc(st.label)}</span>` : ''}
         ${it.source === 'nearby' ? (it.kind === 'worker' ? `<span class="badge go">Comes to you${it.service_km ? ` · ${rangeText(it.service_km)}` : ''}</span>` : `<span class="badge own">✓ On ${esc(appName())}</span>`) : '<span class="badge osm">Map listing</span>'}</div>
@@ -225,20 +226,26 @@ function viewHome() {
     <section class="hero"><h1>${esc(S().heroTitle)} <em>${esc(S().heroHighlight)}</em></h1><p class="muted" style="margin:6px 0 0">${esc(String(S().heroText || '').replace(/\.\s*$/, ''))}${R.cc ? ` in ${esc(R.name)} ${R.flag}` : ', anywhere in the world'}.</p>
       <div class="search"><svg viewBox="0 0 24 24"><path d="M10 2a8 8 0 0 1 6.3 12.9l5.4 5.4-1.4 1.4-5.4-5.4A8 8 0 1 1 10 2zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12z" fill="currentColor"/></svg>
         <input class="inp" id="q" type="search" placeholder="Search ${esc(catName('electrician').toLowerCase())}, ${esc(catName('hotel').toLowerCase())}, ${esc(catName('car-wash').toLowerCase())}…" autocomplete="off" enterkeyhint="search" aria-label="Search">
-        <div class="suggest" id="sug" hidden></div></div>${cfg.ai.search ? '<button class="aibtn" data-ai>✨ Describe your problem, AI finds the right help</button>' : ''}</section>
+        <div class="suggest" id="sug" hidden></div></div></section>
+    <a class="helpcard" href="#/help" data-ai><span class="hc-ic">${cfg.ai.photos ? '📷' : '✨'}</span><span style="flex:1;min-width:0"><b>${cfg.ai.photos ? 'Snap or describe your problem' : 'Describe your problem'}</b><small>${cfg.ai.search ? 'AI finds who can fix it, near you' : 'We find who can fix it, near you'}${S().features.requests ? ' · or let pros reply to you' : ''}</small></span><span class="hc-go">›</span></a>
     <div class="section"><h2>Popular</h2><button data-allcats>All categories</button></div>
     <div class="cats">${popularIds().map((id) => `<a class="cat" href="#/c/${id}"><span class="ic">${catIcon(id)}</span>${esc(catName(id))}</a>`).join('')}</div>
     <a class="cta" href="#/add"><span class="big">🏪</span><span style="flex:1"><b>Own a shop or offer a service?</b><small>List it free with your exact location. Customers nearby will find you.</small></span><span class="btn sm">List free</span></a>
+    <div id="rails"></div>
     <div class="section"><h2>Near you</h2><a href="#/map">View map</a></div>
     <div class="list grid2" id="near">${skeleton()}</div>
   </div>`;
   bindSearch($('#q'), $('#sug'));
   $('[data-allcats]').onclick = () => allCatsSheet();
-  const aib = $('[data-ai]'); if (aib) aib.onclick = () => aiSheet();
   bindSave(view);
   const near = $('#near');
   if (!hasLoc()) { near.innerHTML = needLocHtml(); return; }
+  const rv = viewed().map((x) => ({ ...x, distance: distanceKm(here(), x) }));
+  remember(rv.filter((x) => !items.has(x.id)));
   fetchNearby({ radius: 10 }).then((list) => {
+    const railsEl = $('#rails');
+    if (railsEl) railsEl.innerHTML = rail('🟢 Available now', list.filter((x) => x.available).slice(0, 12)) + rail('⭐ Featured', list.filter((x) => x.featured).slice(0, 12))
+      + rail('🏆 Top rated near you', list.filter((x) => x.rating >= 4 && x.reviews >= 1).sort((a, b) => b.rating - a.rating || b.reviews - a.reviews).slice(0, 12)) + rail('🕘 Recently viewed', rv.slice(0, 10));
     near.innerHTML = list.length ? list.slice(0, 40).map(cardHtml).join('') : emptyHtml('Nothing listed here yet', '<p>Be the first: add your shop or service, or try another area.</p>');
   }).catch((e) => { near.innerHTML = `<div class="empty"><span class="big">📶</span><b>Couldn't load nearby places</b><p>${esc(e.message)}</p><button class="btn" onclick="location.reload()">Try again</button></div>`; });
 }
@@ -278,7 +285,7 @@ function viewResults({ cat = null, q = '', params = new URLSearchParams() }) {
   const c = cat ? CAT[cat] : null;
   if (cat && !c) { location.hash = '#/'; return; }
   const steps = radiusSteps();
-  const st = { radius: steps[c?.mobile ? 3 : 2][0], open: params.get('open') === '1', rated: false, kind: params.get('worker') === '1' && c?.mobile ? 'worker' : 'all', map: matchMedia('(min-width: 900px)').matches };
+  const st = { radius: steps[c?.mobile ? 3 : 2][0], open: params.get('open') === '1', avail: false, rated: false, kind: params.get('worker') === '1' && c?.mobile ? 'worker' : 'all', map: matchMedia('(min-width: 900px)').matches };
   const qCats = q ? findCats(q).slice(0, 8) : [];
   view.innerHTML = `<div class="wrap">
     <div class="pagehead"><a class="back" href="#/" aria-label="Back">${ICON.back}</a><h1>${c ? `${catIcon(cat)} ${esc(catName(cat))}` : `“${esc(q)}”`}</h1></div>
@@ -291,10 +298,12 @@ function viewResults({ cat = null, q = '', params = new URLSearchParams() }) {
     $('#filters').innerHTML = steps.map(([r, l]) => `<button class="chip ${st.radius === r ? 'on' : ''}" data-r="${r}">${l}</button>`).join('')
       + `<button class="chip ${st.open ? 'on' : ''}" data-f="open">Open now</button><button class="chip ${st.rated ? 'on' : ''}" data-f="rated">★ Top rated</button>`
       + (c?.mobile ? `<button class="chip ${st.kind === 'worker' ? 'on' : ''}" data-f="worker">Comes to you</button>` : '')
+      + (S().features.availableNow ? `<button class="chip ${st.avail ? 'on' : ''}" data-f="avail">🟢 Available now</button>` : '')
       + `<button class="chip ${st.map ? 'on' : ''}" data-f="map">🗺️ Map</button>`;
     let list = all.filter((x) => x.distance == null || x.distance <= st.radius || (x.kind === 'worker' && x.distance <= (x.service_km || 0)));
     if (st.open) list = list.filter((x) => statusOf(x).open === true);
     if (st.kind === 'worker') list = list.filter((x) => x.kind === 'worker');
+    if (st.avail) list = list.filter((x) => x.available);
     if (st.rated) list = list.filter((x) => x.rating).sort((a, b) => b.rating - a.rating || b.reviews - a.reviews);
     $('#res').innerHTML = list.length ? list.map(cardHtml).join('') : emptyHtml(c ? `No ${esc(catName(cat).toLowerCase())} found within ${rangeText(st.radius)}` : 'No results', `<p>${st.radius < steps[steps.length - 1][0] ? 'Try a bigger distance, or ' : ''}try a nearby area. If you offer this service, list it free.</p>`);
     $('#split').classList.toggle('withmap', st.map); $('#rmap').hidden = !st.map;
@@ -306,7 +315,7 @@ function viewResults({ cat = null, q = '', params = new URLSearchParams() }) {
   $('#filters').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.r) { const r = +b.dataset.r; const grow = r > st.radius; st.radius = r; if (grow) load(); else draw(); return; }
-    const f = b.dataset.f; if (f === 'open') st.open = !st.open; if (f === 'rated') st.rated = !st.rated; if (f === 'worker') st.kind = st.kind === 'worker' ? 'all' : 'worker'; if (f === 'map') st.map = !st.map;
+    const f = b.dataset.f; if (f === 'open') st.open = !st.open; if (f === 'rated') st.rated = !st.rated; if (f === 'worker') st.kind = st.kind === 'worker' ? 'all' : 'worker'; if (f === 'map') st.map = !st.map; if (f === 'avail') st.avail = !st.avail;
     draw();
   });
   const seq = renderSeq;
@@ -369,6 +378,7 @@ async function viewDetail(id) {
 }
 
 function renderDetail(it, reviews = []) {
+  addViewed(it);
   const c = CAT[it.category] || { icon: '📍', name: 'Place' };
   const own = it.source === 'nearby'; const st = statusOf(it);
   const todayKey = todayIn(it.tz);
@@ -382,13 +392,13 @@ function renderDetail(it, reviews = []) {
     <div class="dhead"><h1>${esc(it.name)}</h1>
       <div class="meta"><b style="color:var(--ink2)">${catIcon(it.category)} ${esc(cname)}</b>${it.verified ? '<span class="verified">✔ Verified</span>' : ''}${it.distance != null ? `<span>${distText(it.distance)} away</span>` : ''}${starText(it.rating, it.reviews)}${price ? `<span>${esc(price)}</span>` : ''}</div>
       <div class="meta">${st.open === true ? `<span class="open">● ${esc(st.label)}</span>` : st.open === false ? `<span class="closed">● ${esc(st.label)}</span>` : ''}
-        ${own ? (it.kind === 'worker' ? `<span class="badge go">🛵 Comes to you within ${rangeText(it.service_km || 10)}</span>` : '<span class="badge own">✓ Listed by owner</span>') : '<span class="badge osm">From OpenStreetMap</span>'}</div></div>
+        ${own ? (it.kind === 'worker' ? `<span class="badge go">🛵 Comes to you within ${rangeText(it.service_km || 10)}</span>` : '<span class="badge own">✓ Listed by owner</span>') : '<span class="badge osm">From OpenStreetMap</span>'}${it.available ? '<span class="badge live">● Available now</span>' : ''}${it.featured ? '<span class="badge feat">⭐ Featured</span>' : ''}</div></div>
     <div class="dacts">
       <a class="${it.phone ? '' : 'off'}" href="${it.phone ? telHref(it.phone) : '#'}"><span class="ico">📞</span>Call</a>
       <a class="wa ${it.whatsapp ? '' : 'off'}" href="${it.whatsapp ? waHref(it.whatsapp, it.name) : '#'}" target="_blank" rel="noopener"><span class="ico">💬</span>WhatsApp</a>
       <a href="${dirHref(it)}" target="_blank" rel="noopener"><span class="ico">🧭</span>Directions</a>
       <button data-share><span class="ico">↗</span>Share</button></div>
-    ${it.mine ? `<div class="box" style="display:flex;gap:10px;align-items:center;background:var(--brand-l)"><span style="flex:1"><b>This is your listing</b><br><small class="muted">${it.views ?? 0} views · ${it.status === 'paused' ? 'Paused (hidden from search)' : 'Live'}</small></span><a class="btn sm primary" href="#/edit/${it.id}">Edit</a></div>` : ''}
+    ${it.mine ? `<div class="box" style="display:flex;gap:10px;align-items:center;background:var(--brand-l)"><span style="flex:1"><b>This is your listing</b><br><small class="muted">${it.views ?? 0} views · ${it.status === 'paused' ? 'Paused (hidden from search)' : 'Live'}</small></span><a class="btn sm primary" href="#/edit/${it.id}">Edit</a></div>${S().features.availableNow && it.status === 'active' ? `<div class="box availbox"><span style="flex:1"><b>${it.available ? '🟢 You are available now' : 'Available right now?'}</b><br><small class="muted">${it.available ? 'Customers see a green badge and find you first.' : 'Show a green "Available now" badge and appear first for the next hours.'}</small></span>${it.available ? '<button class="btn sm" data-avail="0">Turn off</button>' : '<button class="btn sm" data-avail="2">2 h</button><button class="btn sm" data-avail="4">4 h</button><button class="btn sm primary" data-avail="8">8 h</button>'}</div>` : ''}` : ''}
     ${it.description ? `<div class="box"><h2>About</h2><p style="margin:0;white-space:pre-line">${esc(it.description)}</p></div>` : ''}
     <div class="box"><h2>Details</h2>
       ${it.address ? `<div class="info"><span class="k">📍</span><span>${esc(it.address)}${it.city ? ', ' + esc(it.city) : ''}</span></div>` : ''}
@@ -413,6 +423,7 @@ function renderDetail(it, reviews = []) {
     try { await navigator.clipboard.writeText(`${text}\n${url}`); toast('Link copied', 'ok'); } catch (e) { toast(url); }
   };
   const rv = $('[data-review]'); if (rv) rv.onclick = () => reviewSheet(it);
+  $$('[data-avail]').forEach((b) => (b.onclick = async () => { b.disabled = true; try { await api('/api/businesses/' + it.id, { method: 'PATCH', body: { available_hours: +b.dataset.avail } }); toast(+b.dataset.avail ? `You're shown as available for ${b.dataset.avail} hours` : 'Available now is off', 'ok'); viewDetail(it.id); } catch (e) { toast(e.message, 'bad'); b.disabled = false; } }));
   const rp = $('[data-report]'); if (rp) rp.onclick = () => reportSheet(it);
 }
 
@@ -477,7 +488,7 @@ function authForm(mode, title, done) {
           const body = { email: $('#a-e', root).value, password: $('#a-p', root).value };
           if (mode === 'register') { body.name = $('#a-n', root).value; body.phone = $('#a-ph', root).value; body.country = R.cc; }
           const r = await api(mode === 'login' ? '/api/auth/login' : '/api/auth/register', { method: 'POST', body });
-          setSession(r.token, r.user); toast(mode === 'login' ? `Welcome back, ${r.user.name}` : `Welcome to ${appName()}, ${r.user.name}!`, 'ok');
+          setSession(r.token, r.user); refreshCounts(); toast(mode === 'login' ? `Welcome back, ${r.user.name}` : `Welcome to ${appName()}, ${r.user.name}!`, 'ok');
           done();
         } catch (ex) { btn.disabled = false; err.hidden = false; err.textContent = ex.message; }
       };
@@ -486,7 +497,11 @@ function authForm(mode, title, done) {
 }
 function authSheet(title, done) {
   const open = (mode) => {
-    const f = authForm(mode, title, () => { closeSheet(); done && done(); });
+    const f = authForm(mode, title, () => {
+      // close quietly so a follow-up sheet (review, request) can reuse the back-button entry
+      closeSheet(true); if (done) done();
+      if (!sheetEl && sheetGuard) { sheetGuard = false; skipPop = true; history.back(); }
+    });
     const el = sheet(f.html); f.bind(el, open);
   };
   open('register');
@@ -709,8 +724,10 @@ async function viewMe() {
     <div class="me-head"><span class="avatar">${esc(u.name[0] || '?').toUpperCase()}</span><div style="flex:1;min-width:0"><h1 style="font-size:20px">${esc(u.name)}</h1><small class="muted">${esc(u.email)}</small></div><button class="btn sm" data-edit>Edit</button></div>
     <div class="section"><h2>My listings</h2><a href="#/add">+ Add</a></div>
     <div class="list mine" id="mine">${skeleton(2)}</div>
-    <div class="box menu" style="margin-top:18px"><a href="#/saved">🔖 Saved places</a><button data-country>${R.cc ? R.flag : '🌍'} Country & units <small class="muted">${R.cc ? esc(R.name) : 'Not set'} · ${useMiles() ? 'miles' : 'km'}</small></button>${isAdminUser() ? '<a href="#/admin" style="color:var(--brand-d);font-weight:800">🛠 Admin panel</a>' : ''}<a href="#/about">ℹ️ About ${esc(appName())}</a><a href="#/privacy">🔒 Privacy policy</a><a href="#/terms">📄 Terms of use</a><button data-out>↩ Sign out</button><button data-del style="color:var(--danger)">🗑 Delete my account</button></div></div>`;
+    <div class="box menu" style="margin-top:18px">${S().features.requests ? '<a href="#/requests">📣 My requests <small class="cnt" data-cnt="replies"></small></a><a href="#/requests?tab=jobs">🧰 Jobs near me <small class="cnt" data-cnt="jobs"></small></a>' : ''}<a href="#/help">✨ Get help with a problem</a><a href="#/saved">🔖 Saved places</a><button data-appearance>🌓 Appearance <small class="muted">${{ auto: 'Automatic', light: 'Light', dark: 'Dark' }[theme()]}</small></button><button data-country>${R.cc ? R.flag : '🌍'} Country & units <small class="muted">${R.cc ? esc(R.name) : 'Not set'} · ${useMiles() ? 'miles' : 'km'}</small></button>${isAdminUser() ? '<a href="#/admin" style="color:var(--brand-d);font-weight:800">🛠 Admin panel</a>' : ''}<a href="#/about">ℹ️ About ${esc(appName())}</a><a href="#/privacy">🔒 Privacy policy</a><a href="#/terms">📄 Terms of use</a><button data-out>↩ Sign out</button><button data-del style="color:var(--danger)">🗑 Delete my account</button></div></div>`;
   $('[data-country]').onclick = () => countrySheet();
+  $('[data-appearance]').onclick = () => { const t = THEMES[(THEMES.indexOf(theme()) + 1) % 3]; try { localStorage.setItem('nearby.theme', t); } catch (e) { /* private mode */ } applyTheme(); const sm = $('[data-appearance] small'); if (sm) sm.textContent = { auto: 'Automatic', light: 'Light', dark: 'Dark' }[t]; };
+  refreshCounts(); paintCounts();
   $('[data-out]').onclick = async () => { try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { /* signing out locally anyway */ } setSession(null, null); toast('Signed out'); render(); };
   $('[data-del]').onclick = () => sheet(`<h2>Delete your account?</h2><p class="muted">Your account, listings and reviews will be permanently deleted.</p><button class="btn wide" style="color:#fff;background:var(--danger);border:0" data-a="yes">Delete everything</button>`, {
     onAction: async (a) => { if (a !== 'yes') return; try { await api('/api/me', { method: 'DELETE' }); setSession(null, null); closeSheet(); toast('Account deleted'); location.hash = '#/'; } catch (e) { toast(e.message, 'bad'); } },
@@ -720,19 +737,20 @@ async function viewMe() {
       onAction: async (a) => { if (a !== 'save') return; try { const r = await api('/api/me', { method: 'PATCH', body: { name: $('#p-n', el).value, phone: $('#p-p', el).value, country: R.cc } }); setSession(session.token, r.user); closeSheet(); toast('Saved', 'ok'); viewMe(); } catch (e) { const x = $('#p-e', el); x.hidden = false; x.textContent = e.message; } },
     });
   };
+  const mineEl = $('#mine'); // kept, so a slow answer can't write into another page
   try {
     const { results } = await api('/api/businesses/mine');
     remember(results);
-    $('#mine').innerHTML = results.length ? results.map((b) => `<div class="card"><a class="ph" href="#/p/${b.id}">${b.photos[0] ? `<img src="${esc(photoUrl(b.photos[0]))}" alt="">` : catIcon(b.category)}</a>
+    mineEl.innerHTML = results.length ? results.map((b) => `<div class="card"><a class="ph" href="#/p/${b.id}">${b.photos[0] ? `<img src="${esc(photoUrl(b.photos[0]))}" alt="">` : catIcon(b.category)}</a>
       <div class="bd"><a href="#/p/${b.id}"><h3>${esc(b.name)}</h3></a><div class="meta"><b>${esc(catName(b.category))}</b><span class="${b.status === 'active' ? 'open' : 'closed'}">${b.status === 'active' ? '● Live' : b.status === 'paused' ? '● Paused' : '● Under review'}</span>${starText(b.rating, b.reviews)}</div>
       <div class="acts"><a href="#/edit/${b.id}">✏️ Edit</a>${b.status !== 'hidden' ? `<a href="#" data-toggle="${b.id}" data-st="${b.status}">${b.status === 'active' ? '⏸ Pause' : '▶ Go live'}</a>` : ''}<a href="#" data-rm="${b.id}" style="background:#fdecec;color:var(--danger)">🗑</a></div></div></div>`).join('')
       : `<div class="empty"><span class="big">🏪</span><b>No listings yet</b><p>Add your shop or service so people nearby can find you.</p><a class="btn primary" href="#/add">+ List your business</a></div>`;
-    $('#mine').onclick = async (e) => {
+    mineEl.onclick = async (e) => {
       const tg = e.target.closest('[data-toggle]'); const rm = e.target.closest('[data-rm]');
       if (tg) { e.preventDefault(); try { await api('/api/businesses/' + tg.dataset.toggle, { method: 'PATCH', body: { status: tg.dataset.st === 'active' ? 'paused' : 'active' } }); viewMe(); } catch (ex) { toast(ex.message, 'bad'); } }
       if (rm) { e.preventDefault(); sheet('<h2>Delete this listing?</h2><p class="muted">This cannot be undone.</p><button class="btn wide" style="color:#fff;background:var(--danger);border:0" data-a="yes">Delete listing</button>', { onAction: async (a) => { if (a !== 'yes') return; try { await api('/api/businesses/' + rm.dataset.rm, { method: 'DELETE' }); closeSheet(); toast('Listing deleted'); viewMe(); } catch (ex) { toast(ex.message, 'bad'); } } }); }
     };
-  } catch (e) { $('#mine').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  } catch (e) { mineEl.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
 }
 
 function viewSaved() {
@@ -770,26 +788,179 @@ function miniMarkdown(md) {
   return out.join('');
 }
 
-// AI helper: describe the problem, get the right categories.
-function aiSheet() {
-  const el = sheet(`<h2>✨ What do you need?</h2><p class="muted">Describe it in your own words, in any language.</p>
-    <div class="field"><textarea class="inp" id="ai-q" maxlength="400" placeholder="e.g. Water is leaking under my kitchen sink and I need someone tonight"></textarea></div>
-    <button class="btn primary wide" data-a="ask">Find help</button><div class="aires" id="ai-r"></div>`, {
+// ---------------- Get help: photo, voice or text -> the right people nearby ----------------
+const fileToB64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = () => rej(new Error('Could not read the photo.')); r.readAsDataURL(blob); });
+const helpState = { text: '', photo: null, result: null };
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+const spinW = '<span class="spin" style="border-color:rgba(255,255,255,.3);border-top-color:#fff"></span>';
+
+function viewHelp() {
+  const canAi = cfg.ai.search; const canPhoto = cfg.ai.photos;
+  view.innerHTML = `<div class="wrap" style="max-width:820px">
+    <div class="pagehead"><a class="back" href="#/" aria-label="Back">${ICON.back}</a><h1>✨ Get help with a problem</h1></div>
+    <div class="helpbox">
+      <p class="muted" style="margin-top:0">${canPhoto ? 'Snap a photo, speak or type' : Speech ? 'Speak or type' : 'Type'} what's wrong, in any language. ${canAi ? 'AI works out who can fix it' : 'We find the right service'} and shows the nearest people.</p>
+      <div class="helpphoto" id="hp" ${helpState.photo ? '' : 'hidden'}>${helpState.photo ? `<img src="${helpState.photo.url}" alt="Your photo"><button type="button" data-rmphoto aria-label="Remove photo">✕</button>` : ''}</div>
+      <div class="helpinput"><textarea class="inp" id="ai-q" maxlength="600" placeholder="e.g. Water is leaking under my kitchen sink and I need someone tonight">${esc(helpState.text)}</textarea>
+        ${Speech ? `<button type="button" class="mic" data-mic aria-label="Speak">🎤</button>` : ''}</div>
+      <div class="helpacts">${canPhoto ? '<label class="btn" for="hp-cam">📷 Take photo</label><input type="file" id="hp-cam" accept="image/*" capture="environment" hidden><label class="btn" for="hp-file">🖼️ Gallery</label><input type="file" id="hp-file" accept="image/*" hidden>' : ''}
+        <button class="btn primary" data-ask>Find help</button></div>
+    </div>
+    <div id="ai-r"></div></div>`;
+  const q = $('#ai-q'); q.oninput = () => { helpState.text = q.value; };
+  const setPhoto = async (f) => {
+    if (!f) return;
+    try { const blob = await shrinkImage(f, 1024, 0.8); if (helpState.photo) URL.revokeObjectURL(helpState.photo.url); helpState.photo = { blob, url: URL.createObjectURL(blob) }; viewHelp(); } catch (e) { toast(e.message, 'bad'); }
+  };
+  $$('#hp-cam, #hp-file').forEach((i) => (i.onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; setPhoto(f); }));
+  const rm = $('[data-rmphoto]'); if (rm) rm.onclick = () => { URL.revokeObjectURL(helpState.photo.url); helpState.photo = null; viewHelp(); };
+  const mic = $('[data-mic]');
+  if (mic) {
+    let rec = null;
+    mic.onclick = () => {
+      if (rec) { rec.stop(); return; }
+      rec = new Speech(); rec.lang = navigator.language || 'en-US'; rec.interimResults = false;
+      rec.onresult = (e) => { const t = [...e.results].map((x) => x[0].transcript).join(' '); q.value = (q.value ? q.value + ' ' : '') + t; helpState.text = q.value; };
+      rec.onerror = (e) => toast(e.error === 'not-allowed' ? 'Allow the microphone to speak your problem.' : 'Could not hear that. Try again or type.', 'bad');
+      rec.onend = () => { rec = null; mic.classList.remove('on'); };
+      mic.classList.add('on'); try { rec.start(); } catch (e) { rec = null; mic.classList.remove('on'); }
+    };
+  }
+  $('[data-ask]').onclick = async (e) => {
+    const b = e.currentTarget; const text = q.value.trim();
+    if (text.length < 3 && !helpState.photo) { q.focus(); toast(canPhoto ? 'Describe the problem or add a photo' : 'Describe the problem', 'bad'); return; }
+    b.disabled = true; b.innerHTML = `${spinW} ${helpState.photo ? 'Looking at your photo…' : 'Finding help…'}`;
+    try {
+      let r;
+      if (canAi) r = await api('/api/ai/search', { method: 'POST', body: { q: text, country: R.cc, lang, ...(helpState.photo && canPhoto ? { image: { data: await fileToB64(helpState.photo.blob) } } : {}) } });
+      else { const cats = findCats(text).slice(0, 3).map((c) => c.id); r = { categories: cats, reply: cats.length ? '' : 'Try a simple word like plumber, mechanic or doctor.', tips: [], urgency: 'normal', problem: '' }; }
+      helpState.result = r; showHelpResult(r);
+    } catch (ex) { $('#ai-r').innerHTML = `<div class="box"><p class="err" style="margin:0">${esc(ex.message)}</p></div>`; }
+    b.disabled = false; b.textContent = 'Find help';
+  };
+  if (helpState.result) showHelpResult(helpState.result);
+}
+
+function showHelpResult(r) {
+  const box = $('#ai-r'); if (!box) return;
+  const qs = `${r.openNow ? 'open=1&' : ''}${r.comesToYou ? 'worker=1' : ''}`.replace(/&$/, '');
+  const top = r.categories[0];
+  box.innerHTML = `${r.urgency === 'emergency' ? '<div class="alert">⚠️ <span><b>This could be dangerous.</b> If anyone is at risk, move to a safe place and call your local emergency number first.</span></div>' : ''}
+    ${r.photoSkipped ? '<p class="muted" style="font-size:13px">Photo help isn\'t available right now, so we used your words.</p>' : ''}
+    ${r.reply || r.problem ? `<div class="reply">${r.problem ? `<b>${esc(r.problem)}</b>` : ''}${r.problem && r.reply ? '<br>' : ''}${esc(r.reply || '')}</div>` : ''}
+    ${r.tips?.length ? `<div class="box tips"><h2>While you wait</h2><ul>${r.tips.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}
+    ${r.categories.length ? `<div class="cats">${r.categories.map((id) => `<a class="cat" href="#/c/${id}${qs ? '?' + qs : ''}"><span class="ic">${catIcon(id)}</span>${esc(catName(id))}</a>`).join('')}</div>` : (r.search ? `<p class="muted">Try searching <a href="#/s/${encodeURIComponent(r.search)}" style="color:var(--brand)">${esc(r.search)}</a>.</p>` : '')}
+    ${top ? `${S().features.requests ? `<div class="cta2"><span style="flex:1"><b>📣 Let ${esc(catName(top).toLowerCase())}s come to you</b><small>Send your problem to nearby pros. They reply with a time and price.</small></span><button class="btn sm primary" data-post>Ask nearby pros</button></div>` : ''}
+      <div class="section"><h2>${catIcon(top)} ${esc(catName(top))} near you</h2><a href="#/c/${top}${qs ? '?' + qs : ''}">See all</a></div><div class="list grid2" id="ai-near">${hasLoc() ? skeleton(2) : needLocHtml()}</div>` : ''}`;
+  const post = $('[data-post]', box); if (post) post.onclick = () => requestSheet({ category: top, title: r.problem || helpState.text.slice(0, 80), details: helpState.text, photo: helpState.photo, urgency: r.urgency });
+  bindSave(box);
+  if (top && hasLoc()) {
+    const seq = renderSeq;
+    fetchNearby({ cat: top, radius: 15 }).then((list) => {
+      if (seq !== renderSeq) return;
+      const sorted = list.sort((a, b) => (b.available - a.available) || ((statusOf(b).open === true) - (statusOf(a).open === true)) || (a.distance - b.distance)).slice(0, 8);
+      $('#ai-near').innerHTML = sorted.length ? sorted.map(cardHtml).join('') : emptyHtml(`No ${esc(catName(top).toLowerCase())} listed nearby yet`, '<p>Ask nearby pros above, or try a bigger area.</p>', false);
+    }).catch(() => { if ($('#ai-near')) $('#ai-near').innerHTML = ''; });
+  }
+}
+
+// ---------------- requests: post a problem, nearby pros reply ----------------
+function requestSheet(pre = {}) {
+  if (!signedIn()) { authSheet('Sign in to ask nearby pros', () => requestSheet(pre)); return; }
+  if (!hasLoc()) { toast('Choose your area first', 'bad'); locationSheet(false); return; }
+  let urgency = pre.urgency || 'normal'; let photo = pre.photo || null;
+  const el = sheet(`<h2>📣 Ask nearby pros</h2><p class="muted">Pros near ${esc(loc.label || 'you')} who offer this service will see it and reply. Your phone number is not shown; you choose whom to contact.</p>
+    <div class="field"><label for="rq-c">What kind of help?</label><select class="inp" id="rq-c">${visibleCats().map((c) => `<option value="${c.id}" ${c.id === pre.category ? 'selected' : ''}>${catIcon(c.id)} ${esc(catName(c.id))}</option>`).join('')}</select></div>
+    <div class="field"><label for="rq-t">Title</label><input class="inp" id="rq-t" maxlength="80" value="${esc(pre.title || '')}" placeholder="e.g. Kitchen sink leaking"></div>
+    <div class="field"><label for="rq-d">Details <span class="muted">(optional)</span></label><textarea class="inp" id="rq-d" maxlength="800" placeholder="When do you need it? Anything they should know?">${esc(pre.details || '')}</textarea></div>
+    <div class="field"><label>How soon?</label><div class="chips" id="rq-u">${[['emergency', '🚨 Emergency'], ['soon', '⏱ Today'], ['normal', '📅 This week']].map(([v, l]) => `<button type="button" class="chip ${urgency === v ? 'on' : ''}" data-a="u:${v}">${l}</button>`).join('')}</div></div>
+    <div class="field"><label>Photo <span class="muted">(optional)</span></label><div class="row" style="gap:10px;align-items:center"><div class="rqph" id="rq-ph">${photo ? `<img src="${photo.url}" alt="">` : '📷'}</div><label class="btn sm" for="rq-f">${photo ? 'Change' : 'Add photo'}</label><input type="file" id="rq-f" accept="image/*" hidden></div></div>
+    <p class="err" id="rq-e" hidden></p><button class="btn primary wide" data-a="send">Send to nearby pros</button>`, {
     onAction: async (a, b) => {
-      if (a === 'ask') {
-        const q = $('#ai-q', el).value.trim(); if (q.length < 3) { $('#ai-q', el).focus(); return; }
-        b.disabled = true; b.innerHTML = '<span class="spin" style="border-color:rgba(255,255,255,.3);border-top-color:#fff"></span> Thinking…';
-        try {
-          const r = await api('/api/ai/search', { method: 'POST', body: { q, country: R.cc, lang } });
-          const qs = `${r.openNow ? 'open=1&' : ''}${r.comesToYou ? 'worker=1' : ''}`.replace(/&$/, '');
-          $('#ai-r', el).innerHTML = (r.reply ? `<div class="reply">${esc(r.reply)}</div>` : '') + (r.categories.length ? `<div class="cats">${r.categories.map((id) => `<a class="cat" href="#/c/${id}${qs ? '?' + qs : ''}" data-a="go"><span class="ic">${catIcon(id)}</span>${esc(catName(id))}</a>`).join('')}</div>` : `<p class="muted">Try the search box with a simple word${r.search ? `, like <a href="#/s/${encodeURIComponent(r.search)}" data-a="go" style="color:var(--brand)">${esc(r.search)}</a>` : ''}.</p>`);
-        } catch (e) { $('#ai-r', el).innerHTML = `<p class="err">${esc(e.message)}</p>`; }
-        b.disabled = false; b.textContent = 'Find help';
-      }
-      if (a === 'go') { sheetGuard = false; closeSheet(true); }
+      if (a.startsWith('u:')) { urgency = a.slice(2); $$('#rq-u .chip', el).forEach((x) => x.classList.toggle('on', x.dataset.a === a)); return; }
+      if (a !== 'send') return;
+      const err = $('#rq-e', el); err.hidden = true; b.disabled = true; b.innerHTML = `${spinW} Sending…`;
+      try {
+        const photos = photo ? [(await api('/api/uploads', { method: 'POST', raw: photo.blob })).url] : [];
+        const r = await api('/api/requests', { method: 'POST', body: { category: $('#rq-c', el).value, title: $('#rq-t', el).value, details: $('#rq-d', el).value, urgency, photos, lat: loc.lat, lng: loc.lng, area: loc.label || '', country: R.cc } });
+        // close the sheet and replace its back-button entry, so going back doesn't undo the navigation
+        if (sheetGuard) { sheetGuard = false; closeSheet(true); location.replace('#/requests'); } else { closeSheet(true); location.hash = '#/requests'; }
+        toast(r.pros ? `Sent to ${r.pros} nearby pro${r.pros === 1 ? '' : 's'}. Replies appear in My requests.` : 'Posted. Pros who join nearby will see it.', 'ok');
+      } catch (e) { err.hidden = false; err.textContent = e.message; b.disabled = false; b.textContent = 'Send to nearby pros'; }
     },
   });
+  $('#rq-f', el).onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const blob = await shrinkImage(f); photo = { blob, url: URL.createObjectURL(blob) }; $('#rq-ph', el).innerHTML = `<img src="${photo.url}" alt="">`; } catch (ex) { toast(ex.message, 'bad'); } };
 }
+
+const ago = (d) => { const s = (Date.now() - new Date(d)) / 1000; return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
+const urgBadge = (u) => (u === 'emergency' ? '<span class="badge urg">🚨 Emergency</span>' : u === 'soon' ? '<span class="badge soon">⏱ Today</span>' : '');
+
+async function viewRequests() {
+  if (!signedIn()) { authPage('Sign in to see your requests', () => render()); return; }
+  const tab = new URLSearchParams(location.hash.split('?')[1] || '').get('tab') === 'jobs' ? 'jobs' : 'mine';
+  view.innerHTML = `<div class="wrap" style="max-width:820px"><div class="pagehead"><a class="back" href="#/me" aria-label="Back">${ICON.back}</a><h1>📣 Requests</h1>${S().features.requests ? '<button class="btn sm primary" data-new style="margin-left:auto">+ New</button>' : ''}</div>
+    <div class="tabs"><a href="#/requests" class="${tab === 'mine' ? 'on' : ''}">My requests</a><a href="#/requests?tab=jobs" class="${tab === 'jobs' ? 'on' : ''}">Jobs near me</a></div><div id="rq">${skeleton(2)}</div></div>`;
+  const nb = $('[data-new]'); if (nb) nb.onclick = () => requestSheet({});
+  const seq = renderSeq; const box = $('#rq');
+  try {
+    if (tab === 'mine') {
+      const { results } = await api('/api/requests/mine'); if (seq !== renderSeq) return; refreshCounts();
+      box.innerHTML = results.length ? results.map((r) => `<div class="box rqcard" data-id="${r.id}"><div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><b style="flex:1;min-width:60%">${catIcon(r.category)} ${esc(r.title)}</b>${urgBadge(r.urgency)}<span class="badge ${r.status === 'open' ? 'own' : 'osm'}">${r.status === 'open' ? 'Open' : r.status === 'closed' ? 'Closed' : 'Removed'}</span></div>
+        <small class="muted">${esc(catName(r.category))} · ${esc(r.area)} · ${ago(r.created_at)}</small>${r.details ? `<p style="margin:8px 0 0">${esc(r.details)}</p>` : ''}${r.photos.length ? `<div class="thumbs">${r.photos.map((p) => `<img src="${esc(photoUrl(p))}" alt="">`).join('')}</div>` : ''}
+        <h3 class="rqh">${r.replies.length ? `${r.replies.length} repl${r.replies.length === 1 ? 'y' : 'ies'}` : 'No replies yet'}</h3>
+        ${r.replies.map((x) => `<div class="reply-card ${x.new ? 'new' : ''}"><div class="row" style="gap:10px;align-items:center"><a href="#/p/${x.business.id}" class="rph">${x.business.photo ? `<img src="${esc(photoUrl(x.business.photo))}" alt="">` : catIcon(x.business.category)}</a><span style="flex:1;min-width:0"><a href="#/p/${x.business.id}"><b>${esc(x.business.name)}</b>${x.business.verified ? ' <span class="verified">✔</span>' : ''}</a><br><small class="muted">${x.business.rating ? `★ ${x.business.rating} (${x.business.reviews}) · ` : ''}${distText(x.business.distance)} away · ${ago(x.created_at)}</small></span>${x.new ? '<span class="badge own">New</span>' : ''}</div>
+          <p style="margin:8px 0">${esc(x.message)}</p>${x.price ? `<p style="margin:0 0 8px"><b>Price: ${esc(x.price)}</b></p>` : ''}<div class="acts"><a href="${telHref(x.business.phone)}">📞 Call</a>${x.business.whatsapp ? `<a class="wa" href="${waHref(x.business.whatsapp, x.business.name)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}</div></div>`).join('')}
+        ${r.status !== 'hidden' ? `<div class="row" style="gap:8px;margin-top:10px"><button class="btn sm" data-act="${r.status === 'open' ? 'closed' : 'open'}">${r.status === 'open' ? '✓ Mark as solved' : 'Reopen'}</button><button class="btn sm" data-act="delete" style="color:var(--danger)">Delete</button></div>` : ''}</div>`).join('')
+        : `<div class="empty"><span class="big">📣</span><b>No requests yet</b><p>Describe a problem and nearby pros reply with a time and price.</p><a class="btn primary" href="#/help">✨ Get help with a problem</a></div>`;
+      box.onclick = async (e) => {
+        const b = e.target.closest('[data-act]'); if (!b) return; const id = b.closest('[data-id]').dataset.id;
+        try { if (b.dataset.act === 'delete') await api('/api/requests/' + id, { method: 'DELETE' }); else await api('/api/requests/' + id, { method: 'PATCH', body: { status: b.dataset.act } }); viewRequests(); } catch (ex) { toast(ex.message, 'bad'); }
+      };
+    } else {
+      const { results, businesses } = await api('/api/requests/nearby'); if (seq !== renderSeq) return;
+      if (!businesses.length) { box.innerHTML = `<div class="empty"><span class="big">🧰</span><b>Get jobs from people nearby</b><p>List your shop or service. When someone near you needs it, the request shows up here.</p><a class="btn primary" href="#/add">+ List your business</a></div>`; return; }
+      box.innerHTML = results.length ? results.map((r) => `<div class="box rqcard" data-id="${r.id}" data-biz="${r.business_id}"><div class="row" style="gap:8px;flex-wrap:wrap;align-items:center"><b style="flex:1;min-width:60%">${catIcon(r.category)} ${esc(r.title)}</b>${urgBadge(r.urgency)}</div>
+        <small class="muted">${esc(r.area || 'Nearby')} · ${distText(r.distance)} from ${esc(r.business_name)} · ${ago(r.created_at)}</small>${r.details ? `<p style="margin:8px 0 0">${esc(r.details)}</p>` : ''}${r.photos.length ? `<div class="thumbs">${r.photos.map((p) => `<img src="${esc(photoUrl(p))}" alt="">`).join('')}</div>` : ''}
+        ${r.replied ? '<p class="open" style="margin:10px 0 0">✓ You replied. The customer will contact you.</p>' : `<div class="replyform"><textarea class="inp" data-msg maxlength="500" placeholder="e.g. I can come today at 5 pm. 10 years experience."></textarea><div class="row" style="gap:8px"><input class="inp" data-price maxlength="60" placeholder="Price (optional), e.g. ${esc(R.symbol)} 1500"><button class="btn primary" data-reply>Send</button></div></div>`}</div>`).join('')
+        : `<div class="empty"><span class="big">🧰</span><b>No open requests near you right now</b><p>We'll show new ones here. Turn on "Available now" on your listing to get more calls.</p></div>`;
+      box.onclick = async (e) => {
+        const b = e.target.closest('[data-reply]'); if (!b) return; const card = b.closest('[data-id]');
+        b.disabled = true;
+        try { await api(`/api/requests/${card.dataset.id}/replies`, { method: 'POST', body: { business_id: card.dataset.biz, message: $('[data-msg]', card).value, price: $('[data-price]', card).value } }); toast('Reply sent', 'ok'); viewRequests(); refreshCounts(); }
+        catch (ex) { toast(ex.message, 'bad'); b.disabled = false; }
+      };
+    }
+  } catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+
+// New replies / new jobs: a dot on Account and counts in the menu.
+const counts = { replies: 0, jobs: 0 };
+function refreshCounts() {
+  if (!signedIn()) { counts.replies = counts.jobs = 0; paintCounts(); return; }
+  api('/api/requests/counts').then((c) => { Object.assign(counts, c); paintCounts(); }).catch(() => {});
+}
+function paintCounts() {
+  const n = counts.replies + counts.jobs;
+  $$('[data-nav="me"]').forEach((a) => { let d = a.querySelector('.dot'); if (n && !d) { d = document.createElement('i'); d.className = 'dot'; a.appendChild(d); } if (d) { d.hidden = !n; d.textContent = n > 9 ? '9+' : String(n); } });
+  const mr = $('[data-cnt=replies]'); if (mr) mr.textContent = counts.replies ? `${counts.replies} new` : '';
+  const mj = $('[data-cnt=jobs]'); if (mj) mj.textContent = counts.jobs ? `${counts.jobs} new` : '';
+}
+
+// Recently viewed places (on this device).
+const RV_KEY = 'nearby.viewed';
+const viewed = () => { try { return JSON.parse(localStorage.getItem(RV_KEY) || '[]'); } catch (e) { return []; } };
+function addViewed(it) {
+  const x = { id: it.id, source: it.source, name: it.name, category: it.category, lat: it.lat, lng: it.lng, address: it.address || '', phone: it.phone || null, whatsapp: it.whatsapp || null, hoursText: it.hoursText || null, photos: it.photos?.slice(0, 1) || [], rating: it.rating || null, reviews: it.reviews || 0, verified: !!it.verified, kind: it.kind };
+  try { localStorage.setItem(RV_KEY, JSON.stringify([x, ...viewed().filter((v) => v.id !== it.id)].slice(0, 12))); } catch (e) { /* full */ }
+}
+const miniCard = (it) => { const ph = it.photos?.[0] || it.photo; const href = it.source === 'nearby' ? `#/p/${it.id}` : `#/o/${encodeURIComponent(it.id)}`; return `<a class="mini" href="${href}"><span class="mph">${ph ? `<img src="${esc(photoUrl(ph))}" alt="" loading="lazy">` : catIcon(it.category)}${it.available ? '<i class="live">● Available</i>' : ''}</span><b>${esc(it.name)}${it.verified ? ' <span class="verified">✔</span>' : ''}</b><small>${esc(catName(it.category))}${it.distance != null ? ' · ' + distText(it.distance) : ''}</small>${it.rating ? `<small class="stars">★ ${it.rating.toFixed ? it.rating.toFixed(1) : it.rating} (${it.reviews})</small>` : ''}</a>`; };
+const rail = (title, list, more = '') => (list.length ? `<div class="section"><h2>${title}</h2>${more}</div><div class="hscroll">${list.map(miniCard).join('')}</div>` : '');
+
+// Appearance: automatic, light or dark.
+const THEMES = ['auto', 'light', 'dark'];
+const theme = () => { try { return localStorage.getItem('nearby.theme') || 'auto'; } catch (e) { return 'auto'; } };
+function applyTheme() { const t = theme(); if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t; }
+applyTheme();
 
 // ---------------- router ----------------
 let renderSeq = 0;
@@ -800,7 +971,7 @@ function render() {
   const h = location.hash.replace(/^#/, '') || '/';
   const [path, qs] = h.split('?'); const params = new URLSearchParams(qs || '');
   const parts = path.split('/').filter(Boolean);
-  const nav = parts[0] === 'map' ? 'map' : parts[0] === 'saved' ? 'saved' : parts[0] === 'me' ? 'me' : parts[0] === 'add' || parts[0] === 'edit' ? 'add' : !parts[0] ? 'home' : '';
+  const nav = parts[0] === 'map' ? 'map' : parts[0] === 'saved' ? 'saved' : parts[0] === 'me' || parts[0] === 'requests' ? 'me' : parts[0] === 'add' || parts[0] === 'edit' ? 'add' : !parts[0] ? 'home' : '';
   $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === nav));
   window.scrollTo(0, 0);
   try {
@@ -816,6 +987,8 @@ function render() {
     else if (parts[0] === 'edit') viewAdd(parts[1]);
     else if (parts[0] === 'me') viewMe();
     else if (parts[0] === 'saved') viewSaved();
+    else if (parts[0] === 'help') viewHelp();
+    else if (parts[0] === 'requests') viewRequests();
     else if (['about', 'privacy', 'terms'].includes(parts[0])) viewPage(parts[0]);
     else location.hash = '#/';
   } catch (e) { console.error(e); view.innerHTML = `<div class="wrap"><div class="empty"><b>Something went wrong</b><p>${esc(e.message)}</p><a class="btn" href="#/">Home</a></div></div>`; }
@@ -832,6 +1005,7 @@ if (!prefs.countrySource || prefs.countrySource === 'guess') {
   if (base) fetch(base + '/api/where', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {})).then((j) => { if (j.country && (!prefs.countrySource || prefs.countrySource === 'guess') && setCountry(j.country, 'guess')) render(); }).catch(() => {});
 }
 updateLocLabel();
+refreshCounts(); setInterval(() => { if (document.visibilityState === 'visible') refreshCounts(); }, 120000);
 loadConfig(() => { if (!location.hash.startsWith('#/admin') && !location.hash.startsWith('#/add') && !location.hash.startsWith('#/edit')) render(); });
 if (!API) console.warn('NB_API not set: build with API_URL to connect to the server.');
 window.NB = { cfg, CATEGORIES, loc, setLoc, render, items, session, api, ApiError, pickArea: () => locationSheet(false), setCountry, get country() { return R; }, prefs };

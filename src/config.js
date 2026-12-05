@@ -24,7 +24,7 @@ export function applyConfig() {
   const s = cfg.settings;
   applyCategorySettings(s.categories);
   const root = document.documentElement.style; const c = /^#[0-9a-f]{6}$/i.test(s.brandColor) ? s.brandColor : DEFAULT_SETTINGS.brandColor;
-  root.setProperty('--brand', c); root.setProperty('--brand-d', shade(c, -0.22)); root.setProperty('--brand-l', shade(c, 0.9));
+  root.setProperty('--brand', c); root.setProperty('--brand-shade', shade(c, -0.22)); root.setProperty('--brand-tint', shade(c, 0.9));
   const meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.content = c;
   document.querySelectorAll('[data-appname]').forEach((el) => { el.textContent = s.appName; });
   const brand = document.querySelector('.brand'); if (brand) brand.setAttribute('aria-label', `${s.appName} home`);

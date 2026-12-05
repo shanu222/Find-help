@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { config, checkConfig, originAllowed, r2Enabled } from './config.js';
 import * as db from './db.js';
-import { putImage, getFile, ownPhotoUrl } from './storage.js';
+import { putImage, getFile, ownPhotoUrl, sniff } from './storage.js';
 import { nearbyPlaces, geocode, reverse } from './osm.js';
 import { CAT, DAYS, hasBadWords, distanceKm, validTimeZone } from '../shared/categories.js';
 import { isCountry } from '../shared/countries.js';
@@ -141,7 +141,7 @@ function listingView(r, me) {
     phone: r.phone, whatsapp: r.whatsapp, website: r.website, address: r.address, city: r.city, lat: r.lat, lng: r.lng,
     service_km: r.service_km, hours: r.hours, price_level: r.price_level, photos: r.photos,
     rating: r.rating_count ? Math.round((r.rating_sum / r.rating_count) * 10) / 10 : null, reviews: r.rating_count,
-    status: r.status, verified: !!r.verified, mine: !!me && String(me.id) === String(r.owner_id), created_at: r.created_at,
+    status: r.status, verified: !!r.verified, featured: !!r.featured, available: !!r.available_until && new Date(r.available_until) > new Date(), mine: !!me && String(me.id) === String(r.owner_id), created_at: r.created_at,
     distance: r.distance != null ? Math.round(r.distance * 100) / 100 : undefined,
   };
 }
@@ -179,8 +179,8 @@ async function route(req, res, url) {
 
   // --- app settings for the web app and the Android app ---
   if (p === '/api/config' && m === 'GET') {
-    const ai = (S.features.aiSearch || S.features.aiWrite) && (await aiAvailable());
-    return json(res, 200, { settings: publicSettings(S), ai: { search: S.features.aiSearch && ai, write: S.features.aiWrite && ai } });
+    const ai = await aiAvailable();
+    return json(res, 200, { settings: publicSettings(S), ai: { search: S.features.aiSearch && ai.any, write: S.features.aiWrite && ai.any, photos: S.features.aiSearch && S.features.aiPhotos && ai.vision } });
   }
   if (S.maintenance.on && m !== 'GET' && !isAdmin && !['/api/auth/login', '/api/auth/logout'].includes(p)) throw new HttpError(503, 'maintenance', S.maintenance.text || 'The app is under maintenance. Please try again soon.');
 
@@ -306,6 +306,7 @@ async function route(req, res, url) {
       if (!mine) throw new HttpError(403, 'forbidden', 'Only the owner can edit this listing.');
       const b = await readJson(req, 32768);
       const v = validateListing(b, true, biz, S.limits.maxPhotos);
+      if (b.available_hours !== undefined) { const h = Number(b.available_hours); if (!S.features.availableNow && h) throw bad('"Available now" is turned off.'); v.available_until = h > 0 ? new Date(Date.now() + Math.min(12, h) * 3600000) : null; }
       if (b.status !== undefined) { if (!['active', 'paused'].includes(b.status) || biz.status === 'hidden') throw bad('This listing is under review.'); v.status = b.status; }
       const cols = Object.keys(v); if (!cols.length) return json(res, 200, { business: listingView(biz, me) });
       const vals = cols.map((k) => (k === 'hours' ? JSON.stringify(v[k]) : v[k]));
@@ -351,22 +352,110 @@ async function route(req, res, url) {
     }
   }
 
+  // --- problem requests: a person posts a problem, nearby pros in that category reply ---
+  const reqView = (r, extra = {}) => ({ id: String(r.id), category: r.category, title: r.title, details: r.details, photos: r.photos, area: r.area, country: r.country, urgency: r.urgency, status: r.status, created_at: r.created_at, expires_at: r.expires_at, ...extra });
+  if (p === '/api/requests' && m === 'POST') {
+    const u = requireUser();
+    if (!S.features.requests) throw new HttpError(403, 'closed', 'Requests are turned off right now.');
+    if (S.limits.requestsPerDay === 0 || limited('rq:' + u.id, S.limits.requestsPerDay, 86400000)) throw new HttpError(429, 'rate_limited', `You can post ${S.limits.requestsPerDay} requests a day.`);
+    const b = await readJson(req, 32768);
+    if (!CAT[b.category]) throw bad('Choose what kind of help you need.');
+    const title = cleanText(b.title, 80); const details = cleanText(b.details, 800);
+    if (title.length < 4) throw bad('Write a short title for your problem.');
+    if (hasBadWords(title + ' ' + details)) throw bad('Please keep it respectful.');
+    const lat = Number(b.lat); const lng = Number(b.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw bad('Choose your area first.');
+    const photos = Array.isArray(b.photos) ? b.photos.slice(0, 4) : [];
+    if (!photos.every(ownPhotoUrl)) throw bad('Upload photos from the app.');
+    const urgency = ['emergency', 'soon', 'normal'].includes(b.urgency) ? b.urgency : 'normal';
+    const { rows } = await q('INSERT INTO requests (user_id, category, title, details, photos, lat, lng, area, country, urgency) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *', [u.id, b.category, title, details, photos, lat, lng, cleanText(b.area, 80), countryOf(b.country), urgency]);
+    const pros = (await q(`SELECT count(DISTINCT owner_id)::int AS n FROM businesses WHERE status = 'active' AND category = $1 AND owner_id <> $4 AND 2 * 6371 * asin(least(1, sqrt(power(sin(radians(lat - $2) / 2), 2) + cos(radians($2)) * cos(radians(lat)) * power(sin(radians(lng - $3) / 2), 2)))) <= greatest(service_km, $5)`, [b.category, lat, lng, u.id, S.limits.requestRadiusKm])).rows[0].n;
+    return json(res, 201, { request: reqView(rows[0], { replies: [] }), pros });
+  }
+  if (p === '/api/requests/mine' && m === 'GET') {
+    const u = requireUser();
+    const { rows } = await q('SELECT * FROM requests WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50', [u.id]);
+    const ids = rows.map((r) => r.id);
+    const reps = ids.length ? (await q('SELECT rr.*, b.name, b.phone, b.whatsapp, b.category AS bcat, b.rating_sum, b.rating_count, b.photos AS bphotos, b.verified, b.lat AS blat, b.lng AS blng FROM request_replies rr JOIN businesses b ON b.id = rr.business_id WHERE rr.request_id = ANY($1) ORDER BY rr.created_at', [ids])).rows : [];
+    await q('UPDATE request_replies SET seen = true WHERE request_id = ANY($1) AND NOT seen', [ids]);
+    return json(res, 200, { results: rows.map((r) => reqView(r, { replies: reps.filter((x) => String(x.request_id) === String(r.id)).map((x) => ({ id: String(x.id), message: x.message, price: x.price, created_at: x.created_at, new: !x.seen, business: { id: String(x.business_id), name: x.name, phone: x.phone, whatsapp: x.whatsapp, category: x.bcat, verified: x.verified, photo: x.bphotos[0] || null, rating: x.rating_count ? Math.round((x.rating_sum / x.rating_count) * 10) / 10 : null, reviews: x.rating_count, distance: Math.round(distanceKm({ lat: r.lat, lng: r.lng }, { lat: x.blat, lng: x.blng }) * 100) / 100 } })) })) });
+  }
+  // Jobs for a pro: open requests in their categories within reach of their listings.
+  if (p === '/api/requests/nearby' && m === 'GET') {
+    const u = requireUser();
+    const { rows: biz } = await q("SELECT id, name, category, lat, lng, service_km FROM businesses WHERE owner_id = $1 AND status = 'active'", [u.id]);
+    if (!biz.length) return json(res, 200, { results: [], businesses: [] });
+    const { rows } = await q("SELECT r.*, (SELECT array_agg(business_id) FROM request_replies rr WHERE rr.request_id = r.id AND rr.user_id = $2) AS mine FROM requests r WHERE r.status = 'open' AND r.expires_at > now() AND r.user_id <> $2 AND r.category = ANY($1) ORDER BY r.created_at DESC LIMIT 300", [[...new Set(biz.map((x) => x.category))], u.id]);
+    const out = [];
+    for (const r of rows) {
+      const fit = biz.filter((x) => x.category === r.category).map((x) => ({ x, d: distanceKm(x, r) })).filter(({ x, d }) => d <= Math.max(x.service_km || 0, S.limits.requestRadiusKm)).sort((a, c) => a.d - c.d)[0];
+      if (fit) out.push(reqView(r, { distance: Math.round(fit.d * 100) / 100, business_id: String(fit.x.id), business_name: fit.x.name, replied: (r.mine || []).map(String).includes(String(fit.x.id)) }));
+    }
+    return json(res, 200, { results: out.slice(0, 100), businesses: biz.map((x) => ({ id: String(x.id), name: x.name, category: x.category })) });
+  }
+  if (p === '/api/requests/counts' && m === 'GET') {
+    if (!me) return json(res, 200, { replies: 0, jobs: 0 });
+    const replies = (await q('SELECT count(*)::int AS n FROM request_replies rr JOIN requests r ON r.id = rr.request_id WHERE r.user_id = $1 AND NOT rr.seen', [me.id])).rows[0].n;
+    const jobs = (await q(`SELECT count(*)::int AS n FROM requests r WHERE r.status = 'open' AND r.expires_at > now() AND r.user_id <> $1 AND r.created_at > now() - interval '3 days'
+      AND NOT EXISTS (SELECT 1 FROM request_replies rr WHERE rr.request_id = r.id AND rr.user_id = $1)
+      AND EXISTS (SELECT 1 FROM businesses b WHERE b.owner_id = $1 AND b.status = 'active' AND b.category = r.category AND 2 * 6371 * asin(least(1, sqrt(power(sin(radians(r.lat - b.lat) / 2), 2) + cos(radians(b.lat)) * cos(radians(r.lat)) * power(sin(radians(r.lng - b.lng) / 2), 2)))) <= greatest(b.service_km, $2))`, [me.id, S.limits.requestRadiusKm])).rows[0].n;
+    return json(res, 200, { replies, jobs });
+  }
+  const rqm = p.match(/^\/api\/requests\/(\d+)(\/replies)?$/);
+  if (rqm) {
+    const { rows } = await q('SELECT * FROM requests WHERE id = $1', [rqm[1]]); const rq = rows[0];
+    if (!rq || rq.status === 'hidden') throw new HttpError(404, 'not_found', 'This request is no longer available.');
+    const u = requireUser(); const own = String(rq.user_id) === String(u.id);
+    if (!rqm[2] && m === 'PATCH') { if (!own) throw new HttpError(403, 'forbidden', 'Not your request.'); const b = await readJson(req); if (!['open', 'closed'].includes(b.status)) throw bad('status must be open or closed'); await q('UPDATE requests SET status = $2 WHERE id = $1', [rq.id, b.status]); return json(res, 200, { ok: true }); }
+    if (!rqm[2] && m === 'DELETE') { if (!own) throw new HttpError(403, 'forbidden', 'Not your request.'); await q('DELETE FROM requests WHERE id = $1', [rq.id]); return json(res, 200, { ok: true }); }
+    if (rqm[2] && m === 'POST') {
+      if (own) throw bad('You cannot reply to your own request.');
+      if (rq.status !== 'open' || new Date(rq.expires_at) < new Date()) throw bad('This request is closed.');
+      if (limited('rr:' + u.id, 60, 3600000)) throw new HttpError(429, 'rate_limited', 'Too many replies. Try again later.');
+      const b = await readJson(req);
+      const { rows: bz } = await q("SELECT * FROM businesses WHERE id = $1 AND owner_id = $2 AND status = 'active'", [b.business_id, u.id]); const biz = bz[0];
+      if (!biz || biz.category !== rq.category) throw bad('Reply from one of your listings in this category.');
+      if (distanceKm(biz, rq) > Math.max(biz.service_km || 0, S.limits.requestRadiusKm)) throw bad('This request is too far from your listing.');
+      const message = cleanText(b.message, 500); const price = cleanText(b.price, 60);
+      if (message.length < 3) throw bad('Write a short message.');
+      if (hasBadWords(message + ' ' + price)) throw bad('Please keep it respectful.');
+      try { await q('INSERT INTO request_replies (request_id, business_id, user_id, message, price) VALUES ($1,$2,$3,$4,$5)', [rq.id, biz.id, u.id, message, price]); }
+      catch (e) { if (e.code === '23505') throw new HttpError(409, 'duplicate', 'You already replied to this request.'); throw e; }
+      return json(res, 201, { ok: true });
+    }
+  }
+
   // --- AI assistant ---
   if (p === '/api/ai/search' && m === 'POST') {
     if (!S.features.aiSearch) throw new HttpError(403, 'closed', 'The AI assistant is turned off.');
     if (S.limits.aiSearchesPerHour === 0 || limited('ai:' + ip, S.limits.aiSearchesPerHour, 3600000)) throw new HttpError(429, 'rate_limited', 'You have asked a lot of questions. Try again in a while.');
-    const b = await readJson(req); const text = cleanText(b.q, 400);
-    if (text.length < 3) throw bad('Tell us what you need.');
+    const b = await readJson(req, 2400000); const text = cleanText(b.q, 600);
+    let image = null;
+    if (b.image) {
+      if (!S.features.aiPhotos) throw new HttpError(403, 'closed', 'Photo help is turned off.');
+      const buf = Buffer.from(String(b.image.data || ''), 'base64');
+      const mime = sniff(buf);
+      if (!mime || buf.length < 100 || buf.length > 1800000) throw bad('Use a JPG, PNG or WebP photo under 2 MB.');
+      image = { mime, data: buf.toString('base64') };
+    }
+    if (text.length < 3 && !image) throw bad('Describe the problem or add a photo.');
     const cats = CATEGORIES.filter((c) => !S.categories.overrides[c.id]?.hidden).map((c) => `${c.id}: ${S.categories.overrides[c.id]?.name || c.name}`).join('\n');
-    const system = `You help people find local services near them in the "${S.appName}" app. Pick the categories that best match what the user needs.
+    const system = `You help people find local services near them in the "${S.appName}" app. Look at the problem (text and/or photo). Pick the categories that best match the person who can solve it.
 Categories (id: name):
 ${cats}
-Reply ONLY with JSON: {"categories":["id",...up to 3, best first],"openNow":true|false,"comesToYou":true|false,"search":"short keywords for business names, or empty","reply":"one short friendly sentence in the user's language saying what to look for"}.
-openNow = they need it now/tonight/urgently. comesToYou = they want someone to come to their home. Never invent ids.${S.ai.instructions ? '\n' + S.ai.instructions : ''}`;
-    const r = await callAI({ system, user: `Country: ${countryOf(b.country) || 'unknown'}\nRequest: ${text}`, maxTokens: 300, json: true });
+Reply ONLY with JSON: {"categories":["id",...up to 3, best first],"problem":"short name of the problem, max 8 words","openNow":true|false,"comesToYou":true|false,"urgency":"emergency"|"soon"|"normal","search":"short keywords for business names, or empty","reply":"one or two short friendly sentences in the user's language: what the problem looks like and who to call","tips":["up to 3 short, safe things to do while waiting"]}.
+openNow = they need it now, tonight or urgently. comesToYou = the job is at their home, car or place. urgency "emergency" only for danger to people or property (fire, gas smell, sparking wires, flooding, injury). Never invent ids. Tips must be safe for anyone: no risky repairs, no medicine doses. If the photo is not a real problem, say so kindly in reply and return no categories.${S.ai.instructions ? '\n' + S.ai.instructions : ''}`;
+    const ask = (img) => callAI({ system, user: `Country: ${countryOf(b.country) || 'unknown'}\nLanguage: ${String(b.lang || 'en').slice(0, 5)}\nProblem: ${text || '(see photo)'}`, maxTokens: 450, json: true, image: img });
+    let r; let photoSkipped = false;
+    try { r = await ask(image); } catch (e) {
+      if (e.code !== 'no_vision') throw e;
+      if (text.length < 3) throw new HttpError(503, 'no_vision', 'Photo help is not available yet. Please describe the problem in words.');
+      photoSkipped = true; r = await ask(null);
+    }
     const j = parseJson(r.text) || {};
-    const ids = (Array.isArray(j.categories) ? j.categories : []).map(String).filter((id) => CAT[id]).slice(0, 3);
-    return json(res, 200, { categories: ids, openNow: !!j.openNow, comesToYou: !!j.comesToYou, search: cleanText(j.search || '', 60), reply: cleanText(j.reply || '', 300) });
+    const ids = (Array.isArray(j.categories) ? j.categories : []).map(String).filter((id) => CAT[id] && !S.categories.overrides[id]?.hidden).slice(0, 3);
+    const tips = (Array.isArray(j.tips) ? j.tips : []).map((t) => cleanText(t, 160)).filter(Boolean).slice(0, 3);
+    return json(res, 200, { categories: ids, problem: cleanText(j.problem || '', 80), openNow: !!j.openNow, comesToYou: !!j.comesToYou, urgency: ['emergency', 'soon', 'normal'].includes(j.urgency) ? j.urgency : 'normal', search: cleanText(j.search || '', 60), reply: cleanText(j.reply || '', 400), tips, photoSkipped });
   }
   if (p === '/api/ai/describe' && m === 'POST') {
     const u = requireUser();
@@ -397,9 +486,10 @@ openNow = they need it now/tonight/urgently. comesToYou = they want someone to c
         one("SELECT count(DISTINCT business_id)::int AS open FROM reports"),
         one('SELECT count(*)::int AS total, count(*) FILTER (WHERE enabled)::int AS enabled, coalesce(sum(uses),0)::int AS uses FROM ai_keys'),
       ]);
+      const rq = await one("SELECT count(*)::int AS total, count(*) FILTER (WHERE status = 'open' AND expires_at > now())::int AS open, (SELECT count(*)::int FROM request_replies) AS replies FROM requests");
       const countries = (await q("SELECT country, count(*)::int AS n FROM businesses WHERE country <> '' GROUP BY country ORDER BY n DESC LIMIT 12")).rows;
       const categories = (await q('SELECT category, count(*)::int AS n FROM businesses GROUP BY category ORDER BY n DESC LIMIT 12')).rows;
-      return json(res, 200, { users: u, listings: b, reviews: r, reports: rep, ai, countries, categories });
+      return json(res, 200, { users: u, listings: b, reviews: r, reports: rep, ai, requests: rq, countries, categories });
     }
 
     if (p === '/api/admin/settings' && m === 'GET') return json(res, 200, { settings: S, defaults: DEFAULT_SETTINGS, providers: PROVIDERS });
@@ -417,6 +507,7 @@ openNow = they need it now/tonight/urgently. comesToYou = they want someone to c
       if (['active', 'paused', 'hidden'].includes(st)) { params.push(st); where.push(`b.status = $${params.length}`); }
       if (st === 'reported') where.push('b.reports > 0');
       if (st === 'verified') where.push('b.verified');
+      if (st === 'featured') where.push('b.featured');
       const { rows } = await q(`SELECT b.*, u.email AS owner_email, u.name AS owner_name FROM businesses b JOIN users u ON u.id = b.owner_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY b.created_at DESC LIMIT 50 OFFSET ${page * 50}`, params);
       return json(res, 200, { results: rows.map((r) => ({ ...listingView(r, me), reports: r.reports, views: r.views, owner: { email: r.owner_email, name: r.owner_name } })) });
     }
@@ -428,6 +519,7 @@ openNow = they need it now/tonight/urgently. comesToYou = they want someone to c
       const v = validateListing(b, true, biz, 12);
       if (b.status !== undefined) { if (!['active', 'paused', 'hidden'].includes(b.status)) throw bad('status must be active, paused or hidden'); v.status = b.status; if (b.status === 'active') v.reports = 0; }
       if (b.verified !== undefined) v.verified = !!b.verified;
+      if (b.featured !== undefined) v.featured = !!b.featured;
       const cols = Object.keys(v);
       if (cols.length) await q(`UPDATE businesses SET ${cols.map((c, i) => `${c} = $${i + 2}`).join(', ')}, updated_at = now() WHERE id = $1`, [am[1], ...cols.map((k) => (k === 'hours' ? JSON.stringify(v[k]) : v[k]))]);
       if (b.status === 'active') await q('DELETE FROM reports WHERE business_id = $1', [am[1]]);
@@ -441,6 +533,15 @@ openNow = they need it now/tonight/urgently. comesToYou = they want someone to c
       const { rows } = await q("SELECT b.id, b.name, b.category, b.status, b.reports, b.phone, json_agg(json_build_object('reason', r.reason, 'at', r.created_at) ORDER BY r.created_at DESC) AS items FROM businesses b JOIN reports r ON r.business_id = b.id GROUP BY b.id ORDER BY b.reports DESC LIMIT 100");
       return json(res, 200, { results: rows });
     }
+
+    // problem requests
+    if (p === '/api/admin/requests' && m === 'GET') {
+      const { rows } = await q('SELECT r.*, u.email, u.name AS uname, (SELECT count(*)::int FROM request_replies rr WHERE rr.request_id = r.id) AS replies FROM requests r JOIN users u ON u.id = r.user_id ORDER BY r.created_at DESC LIMIT 100');
+      return json(res, 200, { results: rows.map((r) => reqView(r, { user: { email: r.email, name: r.uname }, replies: r.replies })) });
+    }
+    const arq = p.match(/^\/api\/admin\/requests\/(\d+)$/);
+    if (arq && m === 'PATCH') { const b = await readJson(req); if (!['open', 'closed', 'hidden'].includes(b.status)) throw bad('status must be open, closed or hidden'); await q('UPDATE requests SET status = $2 WHERE id = $1', [arq[1], b.status]); await audit(admin, 'request.update', { id: arq[1], status: b.status }); return json(res, 200, { ok: true }); }
+    if (arq && m === 'DELETE') { await q('DELETE FROM requests WHERE id = $1', [arq[1]]); await audit(admin, 'request.delete', { id: arq[1] }); return json(res, 200, { ok: true }); }
 
     // users
     if (p === '/api/admin/users' && m === 'GET') {
@@ -468,7 +569,7 @@ openNow = they need it now/tonight/urgently. comesToYou = they want someone to c
     }
 
     // AI keys (the key itself is never sent back, only its last 4 characters)
-    const aiView = (r) => ({ id: String(r.id), provider: r.provider, providerName: (PROVIDERS[r.provider] || PROVIDERS.custom).name, label: r.label, model: r.model, base_url: r.base_url || '', key: '••••' + r.key_last4, enabled: r.enabled, priority: r.priority, uses: r.uses, last_used: r.last_used, last_error: r.last_error });
+    const aiView = (r) => ({ id: String(r.id), provider: r.provider, providerName: (PROVIDERS[r.provider] || PROVIDERS.custom).name, label: r.label, model: r.model, base_url: r.base_url || '', key: '••••' + r.key_last4, vision: r.vision, enabled: r.enabled, priority: r.priority, uses: r.uses, last_used: r.last_used, last_error: r.last_error });
     const cleanAi = (b, partial) => {
       const out = {};
       if (!partial || b.provider !== undefined) { if (!PROVIDERS[b.provider]) throw bad('Choose a provider.'); out.provider = b.provider; }
@@ -479,6 +580,7 @@ openNow = they need it now/tonight/urgently. comesToYou = they want someone to c
       if (b.key !== undefined && b.key !== '') { const k = String(b.key).trim(); if (k.length < 8 || k.length > 400) throw bad('That API key does not look right.'); out.key_enc = encrypt(k); out.key_last4 = k.slice(-4); }
       else if (!partial) throw bad('Paste the API key.');
       if (b.enabled !== undefined) out.enabled = !!b.enabled;
+      if (b.vision !== undefined) out.vision = !!b.vision; else if (!partial) out.vision = !!(PROVIDERS[b.provider] || {}).vision;
       if (b.priority !== undefined) out.priority = Math.max(1, Math.min(1000, Number(b.priority) || 100));
       return out;
     };

@@ -17,7 +17,15 @@ http.createServer((req, res) => {
       return res.end(JSON.stringify({ elements: keep }));
     }
     const u = new URL(req.url, 'http://x');
-    if (u.pathname === '/ai/chat/completions') { const sys = JSON.parse(body).messages[0].content; return res.end(JSON.stringify({ choices: [{ message: { content: sys.includes('Pick the categories') ? '{"categories":["plumber"],"openNow":true,"comesToYou":true,"search":"leak","reply":"A plumber can fix a leaking pipe."}' : 'Friendly AC repair and gas refill at your home, with honest prices.' } }] })); }
+    if (u.pathname === '/ai/chat/completions') {
+      const msgs = JSON.parse(body).messages; const sys = msgs[0].content; const um = msgs[1].content;
+      const hasImg = Array.isArray(um) && um.some((c) => c.type === 'image_url'); const txt = Array.isArray(um) ? um.map((c) => c.text || '').join(' ') : um;
+      let out = 'Friendly AC repair and gas refill at your home, with honest prices.';
+      if (sys.includes('Pick the categories')) out = JSON.stringify(hasImg ? { categories: ['plumber'], problem: 'Burst water pipe', openNow: true, comesToYou: true, urgency: 'emergency', reply: 'I can see water leaking from a pipe. A plumber can fix this.', tips: ['Turn off the main water valve', 'Move things away from the water'] }
+        : /spark|wire|electric/i.test(txt) ? { categories: ['electrician'], problem: 'Sparking socket', openNow: true, comesToYou: true, urgency: 'soon', reply: 'An electrician should check the socket.', tips: ['Do not use the socket'] }
+        : { categories: ['plumber'], openNow: true, comesToYou: true, search: 'leak', reply: 'A plumber can fix a leaking pipe.', tips: [] });
+      return res.end(JSON.stringify({ choices: [{ message: { content: out } }] }));
+    }
     if (u.pathname === '/search') {
       if (/london/i.test(u.searchParams.get('q') || '')) return res.end(JSON.stringify([{ display_name: 'Camden Town, London, England, United Kingdom', lat: '51.5390', lon: '-0.1426', address: { city: 'London', country_code: 'gb' } }]));
       return res.end(JSON.stringify([{ display_name: 'Saddar, Rawalpindi, Punjab, Pakistan', lat: '33.5973', lon: '73.0479', address: { city: 'Rawalpindi', country_code: 'pk' } }, { display_name: 'Rawal Enclave, Islamabad, Pakistan', lat: '33.6250', lon: '73.1100', address: { city: 'Islamabad', country_code: 'pk' } }]));

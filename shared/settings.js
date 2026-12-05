@@ -13,8 +13,8 @@ export const DEFAULT_SETTINGS = {
   whatsappGreeting: 'Hello! I found {name} on {app}.',
   banner: { on: false, text: '', link: '', tone: 'info' },
   maintenance: { on: false, text: 'We are improving the app. Please check back soon.' },
-  features: { signups: true, listings: true, reviews: true, mapListings: true, aiSearch: true, aiWrite: true },
-  limits: { maxPhotos: 6, maxListingsPerUser: 20, autoHideReports: 5, aiSearchesPerHour: 30 },
+  features: { signups: true, listings: true, reviews: true, mapListings: true, aiSearch: true, aiWrite: true, aiPhotos: true, requests: true, availableNow: true },
+  limits: { maxPhotos: 6, maxListingsPerUser: 20, autoHideReports: 5, aiSearchesPerHour: 30, requestsPerDay: 5, requestRadiusKm: 15 },
   popular: [], // empty = automatic per region
   categories: { overrides: {}, custom: [] }, // overrides: { id: { name, icon, hidden } }
   pages: { about: '', privacy: '', terms: '' }, // empty = built-in text
@@ -52,7 +52,7 @@ export function cleanSettings(input, base = DEFAULT_SETTINGS, knownCategoryIds =
   };
   for (const k of Object.keys(DEFAULT_SETTINGS.features)) out.features[k] = bool(sub('features')[k], b.features[k]);
   const L = sub('limits');
-  out.limits = { maxPhotos: int(L.maxPhotos ?? b.limits.maxPhotos, 1, 12, 6), maxListingsPerUser: int(L.maxListingsPerUser ?? b.limits.maxListingsPerUser, 1, 500, 20), autoHideReports: int(L.autoHideReports ?? b.limits.autoHideReports, 1, 100, 5), aiSearchesPerHour: int(L.aiSearchesPerHour ?? b.limits.aiSearchesPerHour, 0, 1000, 30) };
+  out.limits = { maxPhotos: int(L.maxPhotos ?? b.limits.maxPhotos, 1, 12, 6), maxListingsPerUser: int(L.maxListingsPerUser ?? b.limits.maxListingsPerUser, 1, 500, 20), autoHideReports: int(L.autoHideReports ?? b.limits.autoHideReports, 1, 100, 5), aiSearchesPerHour: int(L.aiSearchesPerHour ?? b.limits.aiSearchesPerHour, 0, 1000, 30), requestsPerDay: int(L.requestsPerDay ?? b.limits.requestsPerDay, 0, 100, 5), requestRadiusKm: int(L.requestRadiusKm ?? b.limits.requestRadiusKm, 1, 100, 15) };
   // categories
   const C = i.categories && typeof i.categories === 'object' ? i.categories : b.categories;
   const custom = [];
