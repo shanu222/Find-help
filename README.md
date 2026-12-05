@@ -1,8 +1,13 @@
-# Find Help: find anything near you, anywhere in the world
+# Nearby: find anything near you, anywhere in the world
 
-Find Help helps people in any country find electricians, plumbers, mechanics, hotels, car washes, clinics, tutors and 60 other kinds of businesses and workers near them. Shop owners and skilled workers list themselves free, with an exact map pin, phone, WhatsApp, opening hours and photos.
+Nearby helps people in any country find electricians, plumbers, mechanics, hotels, car washes, clinics, tutors and 60 other kinds of businesses and workers near them. Shop owners and skilled workers list themselves free, with an exact map pin, phone, WhatsApp, opening hours and photos.
 
 Built by Resilience Technologies Labs.
+
+## Admin panel and AI
+- **Admin panel** at `/#/admin`: change the app name, colours, texts, announcement bar, maintenance mode, features, limits, categories, pages and every other setting; manage listings, users and reports; see stats. Changes reach the website and the Android app on their next start, with no new build.
+- **AI from any provider:** add or remove API keys for OpenAI, Anthropic (Claude), Google Gemini, Groq, Mistral, DeepSeek, xAI, OpenRouter, Together, Perplexity or any OpenAI-compatible service. Keys are encrypted and tried in priority order with automatic fallback.
+- **AI features:** "Describe your problem" finds the right categories (with Open now / Comes to you) in any language, and AI writes listing descriptions for owners.
 
 ## Works worldwide, adapts to each country
 When the app opens it works out the country (device language, then the visitor's network country from Vercel, then the real location once shared or chosen) and changes its behaviour to match:
@@ -28,7 +33,7 @@ When the app opens it works out the country (device language, then the visitor's
 
 **For people searching**
 - **Location:** detects your location automatically, or you search any city or area in the world.
-- **Never empty:** nearby businesses from OpenStreetMap are shown alongside owner listings, so the app is useful from day one. Each card says where it comes from ("On Find Help" or "Map listing").
+- **Never empty:** nearby businesses from OpenStreetMap are shown alongside owner listings, so the app is useful from day one. Each card says where it comes from ("On Nearby" or "Map listing").
 - **Categories and search:**
   - 60 categories in 9 groups: home services, food & stay, car & bike, health, shopping, beauty, education, services, places.
   - Search understands everyday local words in many languages (see above).
@@ -70,9 +75,10 @@ When the app opens it works out the country (device language, then the visitor's
 npm install
 npm run build          # -> dist/  (set API_URL to your Railway URL)
 npm start              # API server (needs DATABASE_URL, TOKEN_PEPPER)
-npm test               # 64 server checks (needs PostgreSQL)
+npm test               # 107 server checks (needs PostgreSQL)
 node tests/seed.mjs    # demo listings in Pakistan and London for the browser test
 npm run test:e2e       # 89 browser checks (server + tests/mock-osm.mjs running)
+python3 tests/admin_e2e.py  # 46 admin panel checks
 ```
 
 See `docs/DEPLOYMENT.md` for Railway, Vercel and Cloudflare R2, and `docs/ANDROID.md` for the APK/AAB.

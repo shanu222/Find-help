@@ -1,14 +1,15 @@
 {
-  "name": "find-help",
+  "name": "nearby",
   "version": "1.0.0",
-  "description": "Find Help: find anything near you, worldwide",
+  "description": "Nearby: find anything near you, worldwide",
   "main": "index.js",
   "scripts": {
     "test": "node tests/server.test.mjs",
     "start": "node server/index.js",
     "test:server": "node tests/server.test.mjs",
     "build": "node build.mjs",
-    "test:e2e": "python3 tests/e2e.py"
+    "test:e2e": "python3 tests/e2e.py",
+    "test:admin": "python3 tests/admin_e2e.py"
   },
   "keywords": [],
   "author": "",

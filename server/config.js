@@ -11,6 +11,9 @@ export const config = {
   tokenPepper: env.TOKEN_PEPPER || (prod ? '' : 'dev-only-pepper-change-me-please'),
   allowedOrigins: list(env.ALLOWED_ORIGINS || (prod ? '' : '*')),
   adminKey: env.ADMIN_KEY || '',
+  adminEmail: String(env.ADMIN_EMAIL || '').trim().toLowerCase(),
+  adminPassword: env.ADMIN_PASSWORD || '',
+  aiKeysSecret: env.AI_KEYS_SECRET || '',
   trustProxy: env.TRUST_PROXY !== 'false',
   publicApiUrl: (env.PUBLIC_API_URL || '').replace(/\/+$/, ''),
   // Cloudflare R2 (S3-compatible). If not set, photos are stored in PostgreSQL.

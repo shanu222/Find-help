@@ -1,4 +1,4 @@
-// Find Help API server (Railway): accounts, listings, nearby search, reviews, reports, photos, map data.
+// Nearby API server (Railway): accounts, listings, nearby search, reviews, reports, photos, map data.
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
@@ -9,6 +9,10 @@ import { nearbyPlaces, geocode, reverse } from './osm.js';
 import { CAT, DAYS, hasBadWords, distanceKm, validTimeZone } from '../shared/categories.js';
 import { isCountry } from '../shared/countries.js';
 import { normalizePhone } from '../shared/phone.js';
+import { publicSettings, DEFAULT_SETTINGS } from '../shared/settings.js';
+import { getSettings, saveSettings, resetSettings, encrypt } from './store.js';
+import { PROVIDERS, callAI, callOne, aiAvailable, parseJson } from './ai.js';
+import { CATEGORIES } from '../shared/categories.js';
 
 const scrypt = promisify(crypto.scrypt);
 const q = (...a) => db.pool.query(...a);
@@ -63,9 +67,20 @@ async function currentUser(req) {
   const { rows } = await q('UPDATE sessions SET last_used = now() WHERE token_hash = $1 RETURNING user_id', [hashToken(token)]);
   if (!rows[0]) return null;
   const u = await q('SELECT * FROM users WHERE id = $1', [rows[0].user_id]);
-  return u.rows[0] || null;
+  return u.rows[0] && !u.rows[0].banned ? u.rows[0] : null;
 }
-const publicUser = (u) => ({ id: String(u.id), name: u.name, email: u.email, phone: u.phone || null, country: u.country || '' });
+const publicUser = (u) => ({ id: String(u.id), name: u.name, email: u.email, phone: u.phone || null, country: u.country || '', role: u.role === 'admin' ? 'admin' : 'user' });
+
+/** Creates the admin account from ADMIN_EMAIL / ADMIN_PASSWORD on first start (or promotes that account). */
+export async function ensureAdmin() {
+  if (!config.adminEmail) return;
+  const { rows } = await q('SELECT id, role FROM users WHERE email = $1', [config.adminEmail]);
+  if (rows[0]) { if (rows[0].role !== 'admin') await q("UPDATE users SET role = 'admin', banned = false WHERE id = $1", [rows[0].id]); return; }
+  if (!config.adminPassword || config.adminPassword.length < 8) { console.warn('ADMIN_PASSWORD missing or shorter than 8 characters: admin account not created.'); return; }
+  await q("INSERT INTO users (email, pass_hash, name, role) VALUES ($1, $2, 'Admin', 'admin')", [config.adminEmail, await hashPassword(config.adminPassword)]);
+  console.log('admin account created for', config.adminEmail);
+}
+async function audit(admin, action, detail) { await q('INSERT INTO audit_log (admin_id, action, detail) VALUES ($1,$2,$3)', [admin ? admin.id : null, action, JSON.stringify(detail || {})]).catch(() => {}); }
 const countryOf = (v) => (isCountry(v) ? String(v).toUpperCase() : '');
 const cleanEmail = (e) => { const s = String(e || '').trim().toLowerCase(); return /^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/.test(s) ? s : null; };
 const cleanText = (t, max) => String(t ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').replace(/[ \t]+/g, ' ').trim().slice(0, max);
@@ -83,7 +98,7 @@ function validHours(h) {
   return out;
 }
 
-function validateListing(b, partial = false, current = null) {
+function validateListing(b, partial = false, current = null, maxPhotos = 6) {
   const out = {};
   if (b.country !== undefined) out.country = countryOf(b.country);
   const cc = out.country ?? current?.country ?? '';
@@ -113,7 +128,7 @@ function validateListing(b, partial = false, current = null) {
   if (b.hours !== undefined) out.hours = validHours(b.hours);
   if (b.price_level !== undefined) out.price_level = Math.max(0, Math.min(3, b.price_level | 0));
   if (b.photos !== undefined) {
-    if (!Array.isArray(b.photos) || b.photos.length > 6) throw bad('You can add up to 6 photos.');
+    if (!Array.isArray(b.photos) || b.photos.length > maxPhotos) throw bad(`You can add up to ${maxPhotos} photos.`);
     if (!b.photos.every(ownPhotoUrl)) throw bad('Upload photos from the app.');
     out.photos = b.photos;
   }
@@ -122,11 +137,11 @@ function validateListing(b, partial = false, current = null) {
 
 function listingView(r, me) {
   return {
-    id: String(r.id), source: 'findhelp', country: r.country || '', tz: r.tz || null, kind: r.kind, category: r.category, name: r.name, description: r.description,
+    id: String(r.id), source: 'nearby', country: r.country || '', tz: r.tz || null, kind: r.kind, category: r.category, name: r.name, description: r.description,
     phone: r.phone, whatsapp: r.whatsapp, website: r.website, address: r.address, city: r.city, lat: r.lat, lng: r.lng,
     service_km: r.service_km, hours: r.hours, price_level: r.price_level, photos: r.photos,
     rating: r.rating_count ? Math.round((r.rating_sum / r.rating_count) * 10) / 10 : null, reviews: r.rating_count,
-    status: r.status, mine: !!me && String(me.id) === String(r.owner_id), created_at: r.created_at,
+    status: r.status, verified: !!r.verified, mine: !!me && String(me.id) === String(r.owner_id), created_at: r.created_at,
     distance: r.distance != null ? Math.round(r.distance * 100) / 100 : undefined,
   };
 }
@@ -145,7 +160,7 @@ async function route(req, res, url) {
 
   if (p === '/' || p === '/api/health') {
     let ok = false; try { await q('SELECT 1'); ok = true; } catch { /* reported */ }
-    return json(res, ok ? 200 : 503, { ok, service: 'find-help', db: ok, storage: r2Enabled() ? 'cloudflare-r2' : 'database' });
+    return json(res, ok ? 200 : 503, { ok, service: 'nearby', db: ok, storage: r2Enabled() ? 'cloudflare-r2' : 'database' });
   }
 
   if (p.startsWith('/api/files/') && m === 'GET') {
@@ -157,11 +172,21 @@ async function route(req, res, url) {
 
   if (!p.startsWith('/api/')) throw new HttpError(404, 'not_found', 'Not found');
   if (limited('api:' + ip, 900, 60000)) throw new HttpError(429, 'rate_limited', 'Too many requests. Please wait a moment.');
+  const S = await getSettings();
   const me = await currentUser(req);
+  const isAdmin = !!me && me.role === 'admin';
   const requireUser = () => { if (!me) throw new HttpError(401, 'unauthorized', 'Please sign in first.'); return me; };
+
+  // --- app settings for the web app and the Android app ---
+  if (p === '/api/config' && m === 'GET') {
+    const ai = (S.features.aiSearch || S.features.aiWrite) && (await aiAvailable());
+    return json(res, 200, { settings: publicSettings(S), ai: { search: S.features.aiSearch && ai, write: S.features.aiWrite && ai } });
+  }
+  if (S.maintenance.on && m !== 'GET' && !isAdmin && !['/api/auth/login', '/api/auth/logout'].includes(p)) throw new HttpError(503, 'maintenance', S.maintenance.text || 'The app is under maintenance. Please try again soon.');
 
   // --- accounts ---
   if (p === '/api/auth/register' && m === 'POST') {
+    if (!S.features.signups) throw new HttpError(403, 'closed', 'New sign-ups are paused right now. Please try again later.');
     if (limited('reg:' + ip, 20, 3600000)) throw new HttpError(429, 'rate_limited', 'Too many sign-ups from this network. Try again later.');
     const b = await readJson(req);
     const name = cleanText(b.name, 40); const email = cleanEmail(b.email); const pw = String(b.password || '');
@@ -182,6 +207,7 @@ async function route(req, res, url) {
     if (limited('login:' + ip, 30, 900000) || (email && limited('login:' + email, 10, 900000))) throw new HttpError(429, 'rate_limited', 'Too many sign-in attempts. Wait 15 minutes and try again.');
     const { rows } = email ? await q('SELECT * FROM users WHERE email = $1', [email]) : { rows: [] };
     if (!rows[0] || !(await checkPassword(String(b.password || ''), rows[0].pass_hash))) throw new HttpError(401, 'bad_login', 'Email or password is not correct.');
+    if (rows[0].banned) throw new HttpError(403, 'banned', 'This account has been suspended.');
     return json(res, 200, { token: await newSession(rows[0].id), user: publicUser(rows[0]) });
   }
   if (p === '/api/auth/logout' && m === 'POST') {
@@ -229,6 +255,7 @@ async function route(req, res, url) {
   }
   if (p === '/api/places' && m === 'GET') {
     const { lat, lng } = coords(url);
+    if (!S.features.mapListings) return json(res, 200, { results: [] });
     const cat = url.searchParams.get('cat') || null; if (cat && !CAT[cat]) throw bad('Unknown category.');
     const radius = Number(url.searchParams.get('radius')) || (cat ? 5 : 1.5);
     const list = await nearbyPlaces(lat, lng, cat, radius);
@@ -248,10 +275,11 @@ async function route(req, res, url) {
   // --- listings ---
   if (p === '/api/businesses' && m === 'POST') {
     const u = requireUser();
-    if (limited('biz:' + u.id, 15, 86400000)) throw new HttpError(429, 'rate_limited', 'You have added a lot of listings today. Try again tomorrow.');
+    if (!S.features.listings && !isAdmin) throw new HttpError(403, 'closed', 'Adding new listings is paused right now.');
+    if (!isAdmin && limited('biz:' + u.id, 15, 86400000)) throw new HttpError(429, 'rate_limited', 'You have added a lot of listings today. Try again tomorrow.');
     const { rows: cnt } = await q('SELECT count(*)::int AS n FROM businesses WHERE owner_id = $1', [u.id]);
-    if (cnt[0].n >= 20) throw bad('You can have up to 20 listings. Remove an old one to add another.');
-    const v = validateListing(await readJson(req, 32768));
+    if (!isAdmin && cnt[0].n >= S.limits.maxListingsPerUser) throw bad(`You can have up to ${S.limits.maxListingsPerUser} listings. Remove an old one to add another.`);
+    const v = validateListing(await readJson(req, 32768), false, null, S.limits.maxPhotos);
     if (v.kind === 'worker' && !v.service_km) v.service_km = 10;
     const cols = Object.keys(v); const vals = cols.map((k) => (k === 'hours' ? JSON.stringify(v[k]) : v[k]));
     const { rows } = await q(`INSERT INTO businesses (owner_id, ${cols.join(',')}) VALUES ($1, ${cols.map((_, i) => '$' + (i + 2)).join(',')}) RETURNING *`, [u.id, ...vals]);
@@ -267,7 +295,7 @@ async function route(req, res, url) {
     const { rows } = await q('SELECT * FROM businesses WHERE id = $1', [id]);
     const biz = rows[0];
     const mine = biz && me && String(biz.owner_id) === String(me.id);
-    if (!biz || (biz.status !== 'active' && !mine)) throw new HttpError(404, 'not_found', 'This listing is no longer available.');
+    if (!biz || (biz.status !== 'active' && !mine && !isAdmin)) throw new HttpError(404, 'not_found', 'This listing is no longer available.');
     if (!sub && m === 'GET') {
       if (!mine && !limited(`view:${id}:${ip}`, 1, 3600000)) q('UPDATE businesses SET views = views + 1 WHERE id = $1', [id]).catch(() => {});
       const rv = await q('SELECT r.rating, r.text, r.created_at, u.name, (r.user_id = $2) AS mine FROM reviews r JOIN users u ON u.id = r.user_id WHERE r.business_id = $1 ORDER BY r.created_at DESC LIMIT 30', [id, me ? me.id : 0]);
@@ -277,7 +305,7 @@ async function route(req, res, url) {
     if (!sub && m === 'PATCH') {
       if (!mine) throw new HttpError(403, 'forbidden', 'Only the owner can edit this listing.');
       const b = await readJson(req, 32768);
-      const v = validateListing(b, true, biz);
+      const v = validateListing(b, true, biz, S.limits.maxPhotos);
       if (b.status !== undefined) { if (!['active', 'paused'].includes(b.status) || biz.status === 'hidden') throw bad('This listing is under review.'); v.status = b.status; }
       const cols = Object.keys(v); if (!cols.length) return json(res, 200, { business: listingView(biz, me) });
       const vals = cols.map((k) => (k === 'hours' ? JSON.stringify(v[k]) : v[k]));
@@ -290,6 +318,7 @@ async function route(req, res, url) {
     }
     if (sub === '/reviews' && m === 'POST') {
       const u = requireUser();
+      if (!S.features.reviews) throw new HttpError(403, 'closed', 'Reviews are turned off right now.');
       if (mine) throw bad('You cannot review your own listing.');
       if (limited('rev:' + u.id, 20, 3600000)) throw new HttpError(429, 'rate_limited', 'Too many reviews. Try again later.');
       const b = await readJson(req); const rating = b.rating | 0; const text = cleanText(b.text, 500);
@@ -317,25 +346,179 @@ async function route(req, res, url) {
       if (reason.length < 3) throw bad('Tell us what is wrong with this listing.');
       const reporter = me ? 'u' + me.id : 'ip' + crypto.createHash('sha256').update(ip).digest('hex').slice(0, 16);
       const r = await q('INSERT INTO reports (business_id, reporter, reason) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id', [id, reporter, reason]);
-      if (r.rows[0]) await q("UPDATE businesses SET reports = reports + 1, status = CASE WHEN reports + 1 >= 5 THEN 'hidden' ELSE status END WHERE id = $1", [id]);
+      if (r.rows[0]) await q("UPDATE businesses SET reports = reports + 1, status = CASE WHEN reports + 1 >= $2 THEN 'hidden' ELSE status END WHERE id = $1", [id, S.limits.autoHideReports]);
       return json(res, 200, { ok: true });
     }
   }
 
-  // --- moderation (send header X-Admin-Key) ---
+  // --- AI assistant ---
+  if (p === '/api/ai/search' && m === 'POST') {
+    if (!S.features.aiSearch) throw new HttpError(403, 'closed', 'The AI assistant is turned off.');
+    if (S.limits.aiSearchesPerHour === 0 || limited('ai:' + ip, S.limits.aiSearchesPerHour, 3600000)) throw new HttpError(429, 'rate_limited', 'You have asked a lot of questions. Try again in a while.');
+    const b = await readJson(req); const text = cleanText(b.q, 400);
+    if (text.length < 3) throw bad('Tell us what you need.');
+    const cats = CATEGORIES.filter((c) => !S.categories.overrides[c.id]?.hidden).map((c) => `${c.id}: ${S.categories.overrides[c.id]?.name || c.name}`).join('\n');
+    const system = `You help people find local services near them in the "${S.appName}" app. Pick the categories that best match what the user needs.
+Categories (id: name):
+${cats}
+Reply ONLY with JSON: {"categories":["id",...up to 3, best first],"openNow":true|false,"comesToYou":true|false,"search":"short keywords for business names, or empty","reply":"one short friendly sentence in the user's language saying what to look for"}.
+openNow = they need it now/tonight/urgently. comesToYou = they want someone to come to their home. Never invent ids.${S.ai.instructions ? '\n' + S.ai.instructions : ''}`;
+    const r = await callAI({ system, user: `Country: ${countryOf(b.country) || 'unknown'}\nRequest: ${text}`, maxTokens: 300, json: true });
+    const j = parseJson(r.text) || {};
+    const ids = (Array.isArray(j.categories) ? j.categories : []).map(String).filter((id) => CAT[id]).slice(0, 3);
+    return json(res, 200, { categories: ids, openNow: !!j.openNow, comesToYou: !!j.comesToYou, search: cleanText(j.search || '', 60), reply: cleanText(j.reply || '', 300) });
+  }
+  if (p === '/api/ai/describe' && m === 'POST') {
+    const u = requireUser();
+    if (!S.features.aiWrite) throw new HttpError(403, 'closed', 'AI writing is turned off.');
+    if (limited('aiw:' + u.id, 20, 3600000)) throw new HttpError(429, 'rate_limited', 'Try again in a while.');
+    const b = await readJson(req);
+    const name = cleanText(b.name, 60); const cat = CAT[b.category] ? (S.categories.overrides[b.category]?.name || CAT[b.category].name) : 'business'; const notes = cleanText(b.notes, 600);
+    const system = `You write short, honest business descriptions for a local directory app. 2-4 short sentences, under 400 characters, plain text, no emojis, no hashtags, no prices or claims the owner did not give, no contact details. Write in the same language as the owner's notes (English if none).${S.ai.instructions ? '\n' + S.ai.instructions : ''}`;
+    const r = await callAI({ system, user: `Business: ${name}\nType: ${cat}\n${b.kind === 'worker' ? 'Goes to customers.' : 'Customers visit.'}\nOwner's notes: ${notes || '(none)'}`, maxTokens: 250 });
+    let out = cleanText(r.text.replace(/^["']|["']$/g, ''), 600); if (hasBadWords(out)) out = '';
+    return json(res, 200, { text: out });
+  }
+
+  // --- admin panel: sign in with the admin account (or send header X-Admin-Key) ---
   if (p.startsWith('/api/admin/')) {
     const key = String(req.headers['x-admin-key'] || '');
-    if (!config.adminKey || key.length !== config.adminKey.length || !crypto.timingSafeEqual(Buffer.from(key), Buffer.from(config.adminKey))) throw new HttpError(403, 'forbidden', 'Admin key required.');
+    const keyOk = !!config.adminKey && key.length === config.adminKey.length && crypto.timingSafeEqual(Buffer.from(key), Buffer.from(config.adminKey));
+    if (!isAdmin && !keyOk) throw new HttpError(403, 'forbidden', 'Admin access required.');
+    const admin = isAdmin ? me : null;
+    const page = Math.max(0, (Number(url.searchParams.get('page')) || 1) - 1);
+
+    if (p === '/api/admin/stats' && m === 'GET') {
+      const one = async (sql, a = []) => (await q(sql, a)).rows[0];
+      const [u, b, r, rep, ai] = await Promise.all([
+        one("SELECT count(*)::int AS total, count(*) FILTER (WHERE created_at > now() - interval '7 days')::int AS week, count(*) FILTER (WHERE banned)::int AS banned FROM users"),
+        one("SELECT count(*)::int AS total, count(*) FILTER (WHERE status='active')::int AS active, count(*) FILTER (WHERE status='paused')::int AS paused, count(*) FILTER (WHERE status='hidden')::int AS hidden, count(*) FILTER (WHERE verified)::int AS verified, count(*) FILTER (WHERE created_at > now() - interval '7 days')::int AS week, coalesce(sum(views),0)::int AS views FROM businesses"),
+        one('SELECT count(*)::int AS total FROM reviews'),
+        one("SELECT count(DISTINCT business_id)::int AS open FROM reports"),
+        one('SELECT count(*)::int AS total, count(*) FILTER (WHERE enabled)::int AS enabled, coalesce(sum(uses),0)::int AS uses FROM ai_keys'),
+      ]);
+      const countries = (await q("SELECT country, count(*)::int AS n FROM businesses WHERE country <> '' GROUP BY country ORDER BY n DESC LIMIT 12")).rows;
+      const categories = (await q('SELECT category, count(*)::int AS n FROM businesses GROUP BY category ORDER BY n DESC LIMIT 12')).rows;
+      return json(res, 200, { users: u, listings: b, reviews: r, reports: rep, ai, countries, categories });
+    }
+
+    if (p === '/api/admin/settings' && m === 'GET') return json(res, 200, { settings: S, defaults: DEFAULT_SETTINGS, providers: PROVIDERS });
+    if (p === '/api/admin/settings' && m === 'PUT') {
+      const next = await saveSettings(await readJson(req, 200000)); await audit(admin, 'settings.update', {});
+      return json(res, 200, { settings: next });
+    }
+    if (p === '/api/admin/settings/reset' && m === 'POST') { const next = await resetSettings(); await audit(admin, 'settings.reset', {}); return json(res, 200, { settings: next }); }
+
+    // listings
+    if (p === '/api/admin/businesses' && m === 'GET') {
+      const params = []; const where = [];
+      const text = cleanText(url.searchParams.get('q') || '', 60).toLowerCase(); const st = url.searchParams.get('status');
+      if (text) { params.push('%' + text.replace(/[%_\\]/g, '\\$&') + '%'); where.push(`(lower(b.name) LIKE $${params.length} OR lower(b.phone) LIKE $${params.length} OR lower(u.email) LIKE $${params.length} OR lower(b.city) LIKE $${params.length})`); }
+      if (['active', 'paused', 'hidden'].includes(st)) { params.push(st); where.push(`b.status = $${params.length}`); }
+      if (st === 'reported') where.push('b.reports > 0');
+      if (st === 'verified') where.push('b.verified');
+      const { rows } = await q(`SELECT b.*, u.email AS owner_email, u.name AS owner_name FROM businesses b JOIN users u ON u.id = b.owner_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY b.created_at DESC LIMIT 50 OFFSET ${page * 50}`, params);
+      return json(res, 200, { results: rows.map((r) => ({ ...listingView(r, me), reports: r.reports, views: r.views, owner: { email: r.owner_email, name: r.owner_name } })) });
+    }
+    const am = p.match(/^\/api\/admin\/businesses\/(\d+)$/);
+    if (am && (m === 'PATCH' || m === 'POST')) {
+      const { rows } = await q('SELECT * FROM businesses WHERE id = $1', [am[1]]); const biz = rows[0];
+      if (!biz) throw new HttpError(404, 'not_found', 'Listing not found.');
+      const b = await readJson(req, 32768);
+      const v = validateListing(b, true, biz, 12);
+      if (b.status !== undefined) { if (!['active', 'paused', 'hidden'].includes(b.status)) throw bad('status must be active, paused or hidden'); v.status = b.status; if (b.status === 'active') v.reports = 0; }
+      if (b.verified !== undefined) v.verified = !!b.verified;
+      const cols = Object.keys(v);
+      if (cols.length) await q(`UPDATE businesses SET ${cols.map((c, i) => `${c} = $${i + 2}`).join(', ')}, updated_at = now() WHERE id = $1`, [am[1], ...cols.map((k) => (k === 'hours' ? JSON.stringify(v[k]) : v[k]))]);
+      if (b.status === 'active') await q('DELETE FROM reports WHERE business_id = $1', [am[1]]);
+      await audit(admin, 'listing.update', { id: am[1], fields: cols });
+      return json(res, 200, { ok: true, business: listingView((await q('SELECT * FROM businesses WHERE id = $1', [am[1]])).rows[0], me) });
+    }
+    if (am && m === 'DELETE') { await q('DELETE FROM businesses WHERE id = $1', [am[1]]); await audit(admin, 'listing.delete', { id: am[1] }); return json(res, 200, { ok: true }); }
+
+    // reports
     if (p === '/api/admin/reports' && m === 'GET') {
       const { rows } = await q("SELECT b.id, b.name, b.category, b.status, b.reports, b.phone, json_agg(json_build_object('reason', r.reason, 'at', r.created_at) ORDER BY r.created_at DESC) AS items FROM businesses b JOIN reports r ON r.business_id = b.id GROUP BY b.id ORDER BY b.reports DESC LIMIT 100");
       return json(res, 200, { results: rows });
     }
-    const am = p.match(/^\/api\/admin\/businesses\/(\d+)$/);
-    if (am && m === 'POST') {
-      const b = await readJson(req); if (!['active', 'paused', 'hidden'].includes(b.status)) throw bad('status must be active, paused or hidden');
-      await q('UPDATE businesses SET status=$2, reports = CASE WHEN $2 = \'active\' THEN 0 ELSE reports END WHERE id=$1', [am[1], b.status]);
-      if (b.status === 'active') await q('DELETE FROM reports WHERE business_id=$1', [am[1]]);
+
+    // users
+    if (p === '/api/admin/users' && m === 'GET') {
+      const params = []; let where = '';
+      const text = cleanText(url.searchParams.get('q') || '', 60).toLowerCase();
+      if (text) { params.push('%' + text.replace(/[%_\\]/g, '\\$&') + '%'); where = 'WHERE lower(u.email) LIKE $1 OR lower(u.name) LIKE $1 OR u.phone LIKE $1'; }
+      const { rows } = await q(`SELECT u.*, (SELECT count(*)::int FROM businesses b WHERE b.owner_id = u.id) AS listings FROM users u ${where} ORDER BY u.created_at DESC LIMIT 50 OFFSET ${page * 50}`, params);
+      return json(res, 200, { results: rows.map((u) => ({ ...publicUser(u), banned: u.banned, listings: u.listings, created_at: u.created_at })) });
+    }
+    const um = p.match(/^\/api\/admin\/users\/(\d+)$/);
+    if (um) {
+      const { rows } = await q('SELECT * FROM users WHERE id = $1', [um[1]]); const target = rows[0];
+      if (!target) throw new HttpError(404, 'not_found', 'User not found.');
+      const self = admin && String(admin.id) === String(target.id);
+      if (m === 'PATCH') {
+        const b = await readJson(req);
+        if (self && (b.role === 'user' || b.banned === true)) throw bad('You cannot remove your own admin access.');
+        if (b.role !== undefined) { if (!['user', 'admin'].includes(b.role)) throw bad('role must be user or admin'); await q('UPDATE users SET role = $2 WHERE id = $1', [um[1], b.role]); }
+        if (b.banned !== undefined) { await q('UPDATE users SET banned = $2 WHERE id = $1', [um[1], !!b.banned]); if (b.banned) { await q('DELETE FROM sessions WHERE user_id = $1', [um[1]]); await q("UPDATE businesses SET status = 'hidden' WHERE owner_id = $1", [um[1]]); } }
+        await audit(admin, 'user.update', { id: um[1], role: b.role, banned: b.banned });
+        const u2 = (await q('SELECT * FROM users WHERE id = $1', [um[1]])).rows[0];
+        return json(res, 200, { user: { ...publicUser(u2), banned: u2.banned } });
+      }
+      if (m === 'DELETE') { if (self) throw bad('You cannot delete your own account here.'); await q('DELETE FROM users WHERE id = $1', [um[1]]); await audit(admin, 'user.delete', { id: um[1], email: target.email }); return json(res, 200, { ok: true }); }
+    }
+
+    // AI keys (the key itself is never sent back, only its last 4 characters)
+    const aiView = (r) => ({ id: String(r.id), provider: r.provider, providerName: (PROVIDERS[r.provider] || PROVIDERS.custom).name, label: r.label, model: r.model, base_url: r.base_url || '', key: '••••' + r.key_last4, enabled: r.enabled, priority: r.priority, uses: r.uses, last_used: r.last_used, last_error: r.last_error });
+    const cleanAi = (b, partial) => {
+      const out = {};
+      if (!partial || b.provider !== undefined) { if (!PROVIDERS[b.provider]) throw bad('Choose a provider.'); out.provider = b.provider; }
+      if (b.label !== undefined) out.label = cleanText(b.label, 60);
+      if (!partial || b.model !== undefined) { const mo = cleanText(b.model || (PROVIDERS[b.provider] || {}).model || '', 120); if (!mo) throw bad('Enter a model name.'); out.model = mo; }
+      if (b.base_url !== undefined) { const u = String(b.base_url || '').trim(); if (u && !/^https?:\/\/[^\s]+$/i.test(u)) throw bad('Base URL must start with https://'); out.base_url = u.replace(/\/+$/, '') || null; }
+      if (!partial && b.provider === 'custom' && !out.base_url) throw bad('Enter the base URL for this provider.');
+      if (b.key !== undefined && b.key !== '') { const k = String(b.key).trim(); if (k.length < 8 || k.length > 400) throw bad('That API key does not look right.'); out.key_enc = encrypt(k); out.key_last4 = k.slice(-4); }
+      else if (!partial) throw bad('Paste the API key.');
+      if (b.enabled !== undefined) out.enabled = !!b.enabled;
+      if (b.priority !== undefined) out.priority = Math.max(1, Math.min(1000, Number(b.priority) || 100));
+      return out;
+    };
+    if (p === '/api/admin/ai' && m === 'GET') return json(res, 200, { results: (await q('SELECT * FROM ai_keys ORDER BY priority, id')).rows.map(aiView), providers: PROVIDERS });
+    if (p === '/api/admin/ai' && m === 'POST') {
+      const v = cleanAi(await readJson(req), false); const cols = Object.keys(v);
+      const { rows } = await q(`INSERT INTO ai_keys (${cols.join(',')}) VALUES (${cols.map((_, i) => '$' + (i + 1)).join(',')}) RETURNING *`, cols.map((k) => v[k]));
+      await audit(admin, 'ai.add', { id: rows[0].id, provider: v.provider, model: v.model });
+      return json(res, 201, { key: aiView(rows[0]) });
+    }
+    const km = p.match(/^\/api\/admin\/ai\/(\d+)(\/test)?$/);
+    if (km) {
+      const { rows } = await q('SELECT * FROM ai_keys WHERE id = $1', [km[1]]); if (!rows[0]) throw new HttpError(404, 'not_found', 'Key not found.');
+      if (km[2] && m === 'POST') {
+        const t0 = Date.now();
+        try { const text = await callOne(rows[0], { system: 'Reply with one short sentence.', user: 'Say hello and name the model you are.', maxTokens: 60 }); await q('UPDATE ai_keys SET last_error = NULL WHERE id = $1', [km[1]]); return json(res, 200, { ok: true, reply: cleanText(text, 300), ms: Date.now() - t0 }); }
+        catch (e) { await q('UPDATE ai_keys SET last_error = $2 WHERE id = $1', [km[1], String(e.message).slice(0, 300)]); return json(res, 200, { ok: false, error: String(e.message).slice(0, 300) }); }
+      }
+      if (!km[2] && m === 'PATCH') {
+        const v = cleanAi({ ...(await readJson(req)), provider: undefined }, true); delete v.provider; const cols = Object.keys(v);
+        if (cols.length) await q(`UPDATE ai_keys SET ${cols.map((c, i) => `${c} = $${i + 2}`).join(', ')} WHERE id = $1`, [km[1], ...cols.map((k) => v[k])]);
+        await audit(admin, 'ai.update', { id: km[1], fields: cols.filter((c) => c !== 'key_enc') });
+        return json(res, 200, { key: aiView((await q('SELECT * FROM ai_keys WHERE id = $1', [km[1]])).rows[0]) });
+      }
+      if (!km[2] && m === 'DELETE') { await q('DELETE FROM ai_keys WHERE id = $1', [km[1]]); await audit(admin, 'ai.delete', { id: km[1] }); return json(res, 200, { ok: true }); }
+    }
+
+    if (p === '/api/admin/password' && m === 'POST') {
+      if (!admin) throw bad('Sign in as admin to change the password.');
+      const b = await readJson(req);
+      if (!(await checkPassword(String(b.current || ''), admin.pass_hash))) throw bad('Your current password is not correct.');
+      const next = String(b.next || ''); if (next.length < 10 || next.length > 128) throw bad('Use a new password with at least 10 characters.');
+      await q('UPDATE users SET pass_hash = $2 WHERE id = $1', [admin.id, await hashPassword(next)]);
+      await q('DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2', [admin.id, hashToken((req.headers.authorization || '').slice(7))]);
+      await audit(admin, 'admin.password', {});
       return json(res, 200, { ok: true });
+    }
+    if (p === '/api/admin/audit' && m === 'GET') {
+      const { rows } = await q('SELECT a.action, a.detail, a.created_at, u.email FROM audit_log a LEFT JOIN users u ON u.id = a.admin_id ORDER BY a.created_at DESC LIMIT 100');
+      return json(res, 200, { results: rows });
     }
   }
   throw new HttpError(404, 'not_found', 'Not found');
@@ -347,21 +530,21 @@ export function createServer() {
     if (origin && originAllowed(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Admin-Key');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS'); res.setHeader('Access-Control-Max-Age', '600');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS'); res.setHeader('Access-Control-Max-Age', '600');
     }
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
     if (origin && !originAllowed(origin) && req.method !== 'GET') return json(res, 403, { error: 'origin', message: 'This site is not allowed to use the API.' });
     try { await route(req, res, new URL(req.url, 'http://x')); } catch (e) {
-      if (e instanceof HttpError || (e.status >= 400 && e.status < 500)) { if (e.status === 413) res.setHeader('Connection', 'close'); return json(res, e.status, { error: e.code || 'bad_request', message: e.message }); }
+      if (e instanceof HttpError || (e.status >= 400 && e.status < 600 && e.status !== 500)) { if (e.status === 413) res.setHeader('Connection', 'close'); return json(res, e.status, { error: e.code || 'bad_request', message: e.message }); }
       console.error('server error', e); return json(res, 500, { error: 'server_error', message: 'Something went wrong on our side. Please try again.' });
     }
   });
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop())) {
-  checkConfig(); db.connect(); await db.migrate();
+  checkConfig(); db.connect(); await db.migrate(); await ensureAdmin();
   const server = createServer();
-  server.listen(config.port, () => console.log(`Find Help API on :${config.port}`));
+  server.listen(config.port, () => console.log(`Nearby API on :${config.port}`));
   const stop = () => server.close(() => process.exit(0));
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
 }

@@ -20,13 +20,13 @@ const fonts = [['Plus Jakarta Sans', 700, 'plus-jakarta-sans', 'plus-jakarta-san
   .map(([f, w, pkg, file]) => `@font-face{font-family:'${f}';font-weight:${w};font-style:normal;font-display:swap;src:url(data:font/woff2;base64,${font(pkg, file)}) format('woff2')}`).join('');
 const leafletCss = fs.readFileSync(path.join(root, 'node_modules/leaflet/dist/leaflet.css'), 'utf8');
 const css = fonts + (await esbuild.transform(leafletCss + '\n' + fs.readFileSync(path.join(root, 'src/style.css'), 'utf8'), { loader: 'css', minify: true })).code;
-const cfg = (api) => `window.FH_API=${JSON.stringify(api)};window.FH_PUBLIC_URL=${JSON.stringify(PUBLIC_URL)};${TILE_URL ? `window.FH_TILE_URL=${JSON.stringify(TILE_URL)};` : ''}${TILE_ATTR ? `window.FH_TILE_ATTR=${JSON.stringify(TILE_ATTR)};` : ''}`;
+const cfg = (api) => `window.NB_API=${JSON.stringify(api)};window.NB_PUBLIC_URL=${JSON.stringify(PUBLIC_URL)};${TILE_URL ? `window.NB_TILE_URL=${JSON.stringify(TILE_URL)};` : ''}${TILE_ATTR ? `window.NB_TILE_ATTR=${JSON.stringify(TILE_ATTR)};` : ''}`;
 const tpl = fs.readFileSync(path.join(root, 'src/index.html'), 'utf8');
 const page = (pwa, api) => tpl.replace('<!--MANIFEST-->', () => (pwa ? '<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icons/icon-192.png">' : ''))
   .replace('/*CSS*/', () => css).replace('/*CONFIG*/', () => cfg(api)).replace('/*JS*/', () => js.replace(/<\/script/gi, '<\\/script'));
 const html = page(true, API_URL);
 fs.writeFileSync(path.join(out, 'index.html'), html);
-fs.mkdirSync(path.join(root, 'standalone'), { recursive: true }); fs.writeFileSync(path.join(root, 'standalone/find-help.html'), page(false, API_URL));
+fs.mkdirSync(path.join(root, 'standalone'), { recursive: true }); fs.writeFileSync(path.join(root, 'standalone/nearby.html'), page(false, API_URL));
 fs.cpSync(path.join(root, 'public'), out, { recursive: true });
 const version = crypto.createHash('sha1').update(html).digest('hex').slice(0, 10);
 fs.writeFileSync(path.join(out, 'sw.js'), fs.readFileSync(path.join(root, 'src/sw.js'), 'utf8').replace('__VERSION__', version));

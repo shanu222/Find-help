@@ -157,6 +157,20 @@ export const SYN = {
 const norm = (t) => String(t || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').trim();
 const SYN_N = Object.fromEntries(Object.entries(SYN).map(([k, v]) => [k, v.map(norm)]));
 
+// ---- admin changes: extra categories, renamed / re-iconed / hidden categories ----
+export const BASE_CATEGORY_IDS = CATEGORIES.map((c) => c.id);
+export const CAT_OVERRIDES = {};
+export let categoryVersion = 0;
+export function applyCategorySettings(cats = {}) {
+  for (let i = CATEGORIES.length - 1; i >= 0; i--) if (CATEGORIES[i].custom) { delete CAT[CATEGORIES[i].id]; delete SYN_N[CATEGORIES[i].id]; CATEGORIES.splice(i, 1); }
+  for (const c of cats.custom || []) { const cc = { ...c, osm: c.osm || [], custom: true }; CATEGORIES.push(cc); CAT[c.id] = cc; SYN_N[c.id] = (c.words || []).map(norm); }
+  for (const k of Object.keys(CAT_OVERRIDES)) delete CAT_OVERRIDES[k];
+  Object.assign(CAT_OVERRIDES, cats.overrides || {});
+  categoryVersion++;
+}
+export const isHidden = (id) => !!CAT_OVERRIDES[id]?.hidden;
+export const catIcon = (id) => CAT_OVERRIDES[id]?.icon || CAT[id]?.icon || '📍';
+
 /** Categories matching typed text. names: the country's local names, e.g. { fuel: 'Gas station' }. */
 export function matchCategories(q, names = {}) {
   const s = norm(q); if (!s) return [];
@@ -164,7 +178,8 @@ export function matchCategories(q, names = {}) {
   const hit = (w) => w === s || (s.length >= 3 && w.split(' ').some((t) => t.startsWith(s))) || words.some((x) => x === w || (w.length >= 4 && x.startsWith(w)));
   const scored = [];
   for (const c of CATEGORIES) {
-    const nm = [norm(c.name), norm(names[c.id] || ''), norm(c.id.replace(/-/g, ' '))].filter(Boolean);
+    if (isHidden(c.id)) continue;
+    const nm = [norm(c.name), norm(names[c.id] || ''), norm(CAT_OVERRIDES[c.id]?.name || ''), norm(c.id.replace(/-/g, ' '))].filter(Boolean);
     let score = 0;
     if (nm.some((n) => n.startsWith(s))) score = 3;
     else if (s.length >= 3 && nm.some((n) => n.split(' ').some((t) => t.startsWith(s)))) score = 2;

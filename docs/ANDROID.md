@@ -1,8 +1,8 @@
 # Android app (APK and AAB)
 
 The app wraps the same web build with Capacitor. `capacitor.config.json` is included:
-- app id `com.resiliencetechlabs.findhelp`
-- name `Find Help`
+- app id `com.resiliencetechlabs.nearby`
+- name `Nearby`
 
 ## One-time setup
 ```bash
@@ -47,3 +47,6 @@ In Android Studio:
   - Photos are collected when users upload them for their listings.
   - Users can delete their account in the app.
 - **Privacy policy link:** `https://YOUR-APP.vercel.app/#/privacy`.
+
+## Changes from the admin panel
+The Android app downloads the admin settings every time it starts, exactly like the website. App name inside the app, colours, texts, banner, categories, features, pages and AI all change without a new APK/AAB. Only the launcher name and icon on the phone's home screen and the app ID (`com.resiliencetechlabs.nearby`) are fixed in the package; change those in Android Studio and upload a new version.

@@ -1,4 +1,4 @@
-"""Browser test of Find Help: location, explore, categories, search, map, details, save, account, add-business wizard
+"""Browser test of Nearby: location, explore, categories, search, map, details, save, account, add-business wizard
 with map pin and photo upload, edit, reviews, report, responsive layouts. Needs server + mock OSM + build served."""
 import os, sys, io
 from playwright.sync_api import sync_playwright
@@ -33,7 +33,7 @@ with sync_playwright() as p:
     pg.goto(URL)
     # first open: location found automatically (permission already granted)
     check(wait_for(pg, "document.querySelector('#loclabel').textContent.includes('Rawal Enclave')"), 'location detected and named')
-    check(wait_for(pg, "FH.country.cc === 'PK' && document.querySelector('#locflag').textContent === '🇵🇰'"), 'country follows the location (en-US device in Pakistan -> PK)')
+    check(wait_for(pg, "NB.country.cc === 'PK' && document.querySelector('#locflag').textContent === '🇵🇰'"), 'country follows the location (en-US device in Pakistan -> PK)')
     check(wait_for(pg, "document.querySelectorAll('#near .card').length >= 6"), 'nearby list loads (owner listings + map listings)')
     check(pg.evaluate("[...document.querySelectorAll('#near .meta span')].some(s => / (m|km)$/.test(s.textContent))"), 'distances in km/m in Pakistan')
     names = pg.eval_on_selector_all('#near .card h3', 'e => e.map(x => x.textContent)')
@@ -60,7 +60,7 @@ with sync_playwright() as p:
     check(pg.evaluate("document.querySelector('.hours').innerText.includes('9 am – 9 pm')"), '12-hour clock in Pakistan')
     pg.screenshot(path=f'{SHOTS}/4-detail.png', full_page=True)
     pg.click('.pagehead [data-save]')
-    check(pg.evaluate("JSON.parse(localStorage.getItem('findhelp.saved')).length") == 1, 'save a place')
+    check(pg.evaluate("JSON.parse(localStorage.getItem('nearby.saved')).length") == 1, 'save a place')
     # OSM place detail + claim
     pg.goto(URL + '#/c/car-wash'); wait_for(pg, "document.querySelectorAll('#res .card').length >= 2")
     pg.click('#res .card:has(.badge.osm) h3')
@@ -73,7 +73,7 @@ with sync_playwright() as p:
     check(wait_for(pg, "document.querySelectorAll('#area-res button').length >= 1"), 'area search results')
     pg.click('#area-res button >> nth=0')
     check(wait_for(pg, "document.querySelector('#loclabel').textContent.includes('Saddar')"), 'area changed')
-    pg.evaluate("FH.setLoc({lat:33.625,lng:73.11,label:'Rawal Enclave, Islamabad'})")
+    pg.evaluate("NB.setLoc({lat:33.625,lng:73.11,label:'Rawal Enclave, Islamabad'})")
     # full map
     pg.goto(URL + '#/map')
     check(wait_for(pg, "document.querySelectorAll('#fmap .mpin').length >= 5"), 'map tab shows pins')
@@ -103,7 +103,7 @@ with sync_playwright() as p:
     check(wait_for(pg, "document.querySelector('#w-addrl').textContent.includes('Rawal Enclave')", 8000), 'address found for the pin')
     pg.fill('#w-addrq', 'Saddar'); wait_for(pg, "!document.querySelector('#w-addrs').hidden", 6000); pg.click('#w-addrs button >> nth=0')
     pg.wait_for_timeout(800)
-    lat = pg.evaluate("JSON.parse(localStorage.getItem('findhelp.draft')).lat")
+    lat = pg.evaluate("JSON.parse(localStorage.getItem('nearby.draft')).lat")
     check(abs(lat - 33.5973) < 0.01, 'address search moves the pin')
     pg.fill('#w-addr', 'Shop 4, Bank Road, Saddar')
     pg.evaluate("document.querySelector('#w-km').value=20; document.querySelector('#w-km').dispatchEvent(new Event('input'))")
@@ -125,7 +125,7 @@ with sync_playwright() as p:
     check(ok_pub, 'listing published')
     check(pg.locator('.box:has-text("This is your listing")').count() == 1, 'owner panel on own listing')
     check(pg.locator('.gallery img').count() == 1, 'photo shows on listing')
-    check(pg.evaluate("localStorage.getItem('findhelp.draft')") is None, 'draft cleared after publish')
+    check(pg.evaluate("localStorage.getItem('nearby.draft')") is None, 'draft cleared after publish')
     bid = pg.evaluate("location.hash.split('/')[2]")
     # edit
     pg.click('a[href^="#/edit/"]'); check(wait_for(pg, "!!document.querySelector('[data-kind].on')"), 'edit opens filled')
@@ -146,7 +146,7 @@ with sync_playwright() as p:
     pg.goto(URL + '#/'); wait_for(pg, "!!document.querySelector('#near')")
     pg.click('#locbtn'); pg.fill('#area-q', 'London')
     wait_for(pg, "document.querySelectorAll('#area-res button').length >= 1"); pg.click('#area-res button >> nth=0')
-    check(wait_for(pg, "FH.country.cc === 'GB' && document.querySelector('#locflag').textContent === '🇬🇧'"), 'picking London switches the country to the UK')
+    check(wait_for(pg, "NB.country.cc === 'GB' && document.querySelector('#locflag').textContent === '🇬🇧'"), 'picking London switches the country to the UK')
     check(wait_for(pg, "document.querySelector('#toasts').innerText.includes('United Kingdom')", 4000), 'user is told the country changed')
     pg.goto(URL + '#/c/plumber')
     check(wait_for(pg, "[...document.querySelectorAll('#res .card h3')].some(h => h.textContent === 'Camden Plumbing Co')"), 'London search shows London listings')
@@ -165,7 +165,7 @@ with sync_playwright() as p:
     # choose a country by hand + units
     pg.click('#locbtn'); pg.click('[data-a="country"]'); pg.fill('#cq', 'united states')
     wait_for(pg, "!!document.querySelector('#clist [data-a=\"c:US\"]')"); pg.click('#clist [data-a="c:US"]')
-    check(wait_for(pg, "FH.country.cc === 'US'"), 'pick a country by hand')
+    check(wait_for(pg, "NB.country.cc === 'US'"), 'pick a country by hand')
     pg.goto(URL + '#/'); wait_for(pg, "!!document.querySelector('[data-allcats]')"); pg.click('[data-allcats]')
     check(pg.locator('.sheet .cat:has-text("Gas station")').count() == 1 and pg.locator('.sheet .cat:has-text("Tire shop")').count() == 1, 'US names: Gas station, Tire shop')
     pg.go_back(); pg.wait_for_timeout(300)
@@ -173,7 +173,7 @@ with sync_playwright() as p:
     pg.goto(URL + '#/c/plumber'); wait_for(pg, "!!document.querySelector('#filters [data-r]')")
     check(pg.eval_on_selector_all('#filters [data-r]', 'e => e.map(x => x.textContent)') == ['1 km', '3 km', '5 km', '10 km', '25 km'], 'units can be set to km by hand')
     pg.screenshot(path=f'{SHOTS}/12-country.png')
-    pg.evaluate("FH.prefs.units='auto'; localStorage.setItem('findhelp.prefs', JSON.stringify(FH.prefs)); FH.setLoc({lat:33.625,lng:73.11,label:'Rawal Enclave, Islamabad'}); FH.setCountry('PK','location')")
+    pg.evaluate("NB.prefs.units='auto'; localStorage.setItem('nearby.prefs', JSON.stringify(NB.prefs)); NB.setLoc({lat:33.625,lng:73.11,label:'Rawal Enclave, Islamabad'}); NB.setCountry('PK','location')")
     # saved page
     pg.goto(URL + '#/saved'); check(wait_for(pg, "document.querySelectorAll('#sv .card').length === 1"), 'saved page')
     # back button closes sheets

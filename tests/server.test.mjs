@@ -3,10 +3,10 @@ import pg from 'pg';
 import http from 'node:http';
 const BASE = process.env.TEST_DATABASE_URL || 'postgres://postgres:pw@localhost:5499/postgres';
 const admin = new pg.Client({ connectionString: BASE }); await admin.connect();
-await admin.query('DROP DATABASE IF EXISTS findhelp_test'); await admin.query('CREATE DATABASE findhelp_test'); await admin.end();
+await admin.query('DROP DATABASE IF EXISTS nearby_test'); await admin.query('CREATE DATABASE nearby_test'); await admin.end();
 
 // mock Overpass + Nominatim
-let overpassCalls = 0;
+let overpassCalls = 0; const aiCalls = [];
 const mock = http.createServer((req, res) => {
   let body = ''; req.on('data', (c) => (body += c)); req.on('end', () => {
     res.setHeader('content-type', 'application/json');
@@ -15,6 +15,10 @@ const mock = http.createServer((req, res) => {
       { type: 'way', id: 2, center: { lat: 33.6010, lon: 73.0510 }, tags: { name: 'Pak Pharmacy', amenity: 'pharmacy', opening_hours: '24/7' } },
       { type: 'node', id: 3, lat: 33.6, lon: 73.05, tags: { amenity: 'car_wash' } },
     ] })); }
+    if (req.url.startsWith('/ai/ok/chat/completions')) { aiCalls.push(['openai', req.headers.authorization, JSON.parse(body)]); const sys = JSON.parse(body).messages[0].content; return res.end(JSON.stringify({ choices: [{ message: { content: sys.includes('Pick the categories') ? 'Sure! {"categories":["plumber","nonsense","ac-repair"],"openNow":true,"comesToYou":true,"search":"leak","reply":"A plumber can fix that tonight."}' : 'Expert AC repair and installation at your home. Quick, honest service.' } }] })); }
+    if (req.url.startsWith('/ai/bad/')) { res.statusCode = 500; return res.end(JSON.stringify({ error: { message: 'provider down' } })); }
+    if (req.url.startsWith('/ai/anthropic/messages')) { aiCalls.push(['anthropic', req.headers['x-api-key'], JSON.parse(body)]); return res.end(JSON.stringify({ content: [{ type: 'text', text: 'Hello from Claude.' }] })); }
+    if (req.url.includes(':generateContent')) { aiCalls.push(['gemini', req.headers['x-goog-api-key'], JSON.parse(body)]); return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Hello from Gemini.' }] } }] })); }
     if (req.url.startsWith('/search')) return res.end(JSON.stringify([{ display_name: 'Rawal Enclave, Islamabad', lat: '33.62', lon: '73.11', address: { city: 'Islamabad', country_code: 'pk' } }]));
     if (req.url.startsWith('/reverse')) return res.end(JSON.stringify({ display_name: 'Street 5, Rawal Enclave, Islamabad', address: { suburb: 'Rawal Enclave', city: 'Islamabad', country_code: 'pk' } }));
     res.statusCode = 404; res.end('{}');
@@ -22,9 +26,9 @@ const mock = http.createServer((req, res) => {
 });
 await new Promise((r) => mock.listen(0, r));
 const mp = mock.address().port;
-Object.assign(process.env, { DATABASE_URL: BASE.replace(/\/[^/]*$/, '/findhelp_test'), TOKEN_PEPPER: 'test-pepper-0123456789-abcdefgh', ALLOWED_ORIGINS: 'https://findhelp.example.com', ADMIN_KEY: 'admin-secret-key', OVERPASS_URL: `http://127.0.0.1:${mp}/interpreter`, NOMINATIM_URL: `http://127.0.0.1:${mp}`, NODE_ENV: 'test' });
-const db = await import('../server/db.js'); const { createServer } = await import('../server/index.js');
-db.connect(); await db.migrate(); await db.migrate();
+Object.assign(process.env, { DATABASE_URL: BASE.replace(/\/[^/]*$/, '/nearby_test'), TOKEN_PEPPER: 'test-pepper-0123456789-abcdefgh', ALLOWED_ORIGINS: 'https://nearby.example.com', ADMIN_KEY: 'admin-secret-key', OVERPASS_URL: `http://127.0.0.1:${mp}/interpreter`, NOMINATIM_URL: `http://127.0.0.1:${mp}`, NODE_ENV: 'test', ADMIN_EMAIL: 'Boss@Example.com', ADMIN_PASSWORD: 'Admin-pass-123' });
+const db = await import('../server/db.js'); const { createServer, ensureAdmin } = await import('../server/index.js');
+db.connect(); await db.migrate(); await db.migrate(); await ensureAdmin(); await ensureAdmin();
 const server = createServer(); await new Promise((r) => server.listen(0, r));
 const URL0 = `http://127.0.0.1:${server.address().port}`;
 let pass = 0; const fails = [];
@@ -45,7 +49,7 @@ r = await api('/api/auth/register', { method: 'POST', body: { name: 'Ahmed', ema
 r = await api('/api/auth/register', { method: 'POST', body: { name: 'Bob', email: 'bob@x.com', password: 'short' } }); ok(r.status === 400, 'weak password');
 r = await api('/api/auth/login', { method: 'POST', body: { email: 'ahmed@example.com', password: 'wrongpass' } }); ok(r.status === 401, 'wrong password');
 r = await api('/api/auth/login', { method: 'POST', body: { email: 'AHMED@example.com', password: 'secret123' } }); ok(r.status === 200 && r.body.token, 'login');
-r = await api('/api/auth/register', { method: 'POST', body: { name: 'Sana', email: 'sana@x.com', password: 'password99' } }); const T2 = r.body.token;
+r = await api('/api/auth/register', { method: 'POST', body: { name: 'Sana', email: 'sana@x.com', password: 'password99' } }); let T2 = r.body.token;
 r = await api('/api/me', { token: T1 }); ok(r.body.user.name === 'Ahmed', 'me');
 r = await api('/api/me'); ok(r.status === 401, 'me needs sign in');
 
@@ -129,8 +133,71 @@ r = await api(`/api/admin/businesses/${B2}`, { method: 'POST', body: { status: '
 r = await api('/api/nearby?lat=33.63&lng=73.12&radius=5&cat=car-wash'); ok(r.body.results.length === 1, 'admin restores listing');
 
 // CORS
-r = await api('/api/health', { origin: 'https://findhelp.example.com' }); ok(r.headers.get('access-control-allow-origin') === 'https://findhelp.example.com', 'CORS allowed origin');
+r = await api('/api/health', { origin: 'https://nearby.example.com' }); ok(r.headers.get('access-control-allow-origin') === 'https://nearby.example.com', 'CORS allowed origin');
 r = await api('/api/businesses', { method: 'POST', token: T1, body: base, origin: 'https://evil.example' }); ok(r.status === 403, 'writes from other sites blocked');
+
+// ---- admin panel ----
+r = await api('/api/config'); ok(r.body.settings.appName === 'Nearby' && r.body.ai.search === false && !('ai' in r.body.settings), 'public config (no AI set up yet, no private settings)');
+r = await api('/api/admin/stats', { token: T1 }); ok(r.status === 403, 'normal users cannot open admin');
+r = await api('/api/auth/login', { method: 'POST', body: { email: 'boss@example.com', password: 'wrong-pass-1' } }); ok(r.status === 401, 'admin wrong password');
+r = await api('/api/auth/login', { method: 'POST', body: { email: 'boss@example.com', password: 'Admin-pass-123' } }); ok(r.status === 200 && r.body.user.role === 'admin', 'admin account created from env and signs in');
+const TA = r.body.token;
+r = await api('/api/admin/stats', { token: TA }); ok(r.body.users.total >= 3 && r.body.listings.total >= 1 && Array.isArray(r.body.countries), 'admin dashboard stats');
+// settings change the live app
+r = await api('/api/admin/settings', { method: 'PUT', token: TA, body: { appName: 'Nearby Pro', brandColor: '#123abc', banner: { on: true, text: 'Eid offers this week', link: 'javascript:alert(1)' }, features: { reviews: false }, limits: { maxPhotos: 2 }, categories: { custom: [{ name: 'Solar Panels Cleaning', icon: '🔆', group: 'home', mobile: true, words: 'panel wash, solar clean' }], overrides: { mason: { name: 'Builder', icon: '🏗️' }, parking: { hidden: true }, nope: { name: 'x' } } }, popular: ['plumber', 'solar-panels-cleaning', 'fake'], junk: 'ignored' } });
+ok(r.status === 200 && r.body.settings.appName === 'Nearby Pro' && r.body.settings.banner.link === '' && !('junk' in r.body.settings), 'admin saves settings (unsafe link dropped, unknown keys ignored)');
+r = await api('/api/config'); const cfg = r.body.settings;
+ok(cfg.appName === 'Nearby Pro' && cfg.brandColor === '#123abc' && cfg.banner.on && cfg.features.reviews === false, 'config shows the new settings to every app');
+ok(cfg.categories.custom[0].id === 'solar-panels-cleaning' && cfg.categories.overrides.mason.name === 'Builder' && cfg.categories.overrides.parking.hidden && !cfg.categories.overrides.nope, 'custom + renamed + hidden categories');
+ok(JSON.stringify(cfg.popular) === JSON.stringify(['plumber', 'solar-panels-cleaning']), 'popular list keeps only real categories');
+r = await api('/api/businesses', { method: 'POST', token: T2, body: { ...base, category: 'solar-panels-cleaning', name: 'Sun Shine Cleaners', photos: [] } }); ok(r.status === 201 && r.body.business.category === 'solar-panels-cleaning', 'listing in a custom category');
+await api('/api/businesses/' + r.body.business.id, { method: 'DELETE', token: T2 });
+r = await api('/api/businesses', { method: 'POST', token: T2, body: { ...base, photos: [photo, photo, photo] } }); ok(r.status === 400 && r.body.message.includes('2 photos'), 'photo limit from settings');
+r = await api(`/api/businesses/${B1}/reviews`, { method: 'POST', token: T2, body: { rating: 4 } }); ok(r.status === 403, 'reviews can be turned off');
+await api('/api/admin/settings', { method: 'PUT', token: TA, body: { features: { signups: false } } });
+r = await api('/api/auth/register', { method: 'POST', body: { name: 'Late', email: 'late@example.com', password: 'secret123' } }); ok(r.status === 403, 'sign-ups can be paused');
+await api('/api/admin/settings', { method: 'PUT', token: TA, body: { maintenance: { on: true, text: 'Back at 5pm' } } });
+r = await api('/api/businesses', { method: 'POST', token: T2, body: base }); ok(r.status === 503 && r.body.message === 'Back at 5pm', 'maintenance blocks changes');
+r = await api('/api/nearby?lat=33.63&lng=73.12&radius=5'); ok(r.status === 200, 'maintenance still allows browsing');
+r = await api('/api/admin/settings/reset', { method: 'POST', token: TA }); ok(r.body.settings.appName === 'Nearby' && !r.body.settings.maintenance.on, 'reset settings to defaults');
+// listings + users
+r = await api('/api/admin/businesses?q=ali', { token: TA }); ok(r.body.results.length >= 1 && r.body.results[0].owner.email, 'admin searches listings');
+r = await api(`/api/admin/businesses/${B1}`, { method: 'PATCH', token: TA, body: { verified: true, name: 'Ali Electric Works (Verified)', status: 'active' } }); ok(r.body.business.verified && r.body.business.name.includes('Verified'), 'admin edits and verifies a listing');
+r = await api('/api/admin/users?q=sana', { token: TA }); const sana = r.body.results[0]; ok(sana && sana.email === 'sana@x.com' && typeof sana.listings === 'number', 'admin searches users');
+r = await api('/api/admin/users/' + sana.id, { method: 'PATCH', token: TA, body: { banned: true } }); ok(r.body.user.banned, 'admin bans a user');
+r = await api('/api/me', { token: T2 }); ok(r.status === 401, 'banned user is signed out');
+r = await api('/api/auth/login', { method: 'POST', body: { email: 'sana@x.com', password: 'password99' } }); ok(r.status === 403, 'banned user cannot sign in');
+r = await api('/api/admin/users/' + sana.id, { method: 'PATCH', token: TA, body: { banned: false } });
+r = await api('/api/auth/login', { method: 'POST', body: { email: 'sana@x.com', password: 'password99' } }); ok(r.status === 200, 'unbanned user signs in again'); T2 = r.body.token;
+await api(`/api/admin/businesses/${B2}`, { method: 'PATCH', token: TA, body: { status: 'active' } });
+const meA = (await api('/api/me', { token: TA })).body.user;
+r = await api('/api/admin/users/' + meA.id, { method: 'PATCH', token: TA, body: { role: 'user' } }); ok(r.status === 400, 'admin cannot remove own admin access');
+// AI keys
+r = await api('/api/admin/ai', { method: 'POST', token: TA, body: { provider: 'custom', label: 'Broken', model: 'm1', base_url: `http://127.0.0.1:${mp}/ai/bad`, key: 'sk-broken-000000', priority: 1 } }); ok(r.status === 201 && r.body.key.key === '••••0000', 'add AI key (only last 4 shown)');
+r = await api('/api/admin/ai', { method: 'POST', token: TA, body: { provider: 'openai', label: 'Main', model: 'gpt-test', base_url: `http://127.0.0.1:${mp}/ai/ok`, key: 'sk-good-key-12345678', priority: 5 } }); const K2 = r.body.key.id;
+r = await api('/api/admin/ai', { method: 'POST', token: TA, body: { provider: 'anthropic', model: 'claude-haiku-5-5', base_url: `http://127.0.0.1:${mp}/ai/anthropic`, key: 'sk-ant-abcdefgh' } }); const K3 = r.body.key.id;
+r = await api('/api/admin/ai', { method: 'POST', token: TA, body: { provider: 'gemini', model: 'gemini-x', base_url: `http://127.0.0.1:${mp}/ai/gemini`, key: 'AIza-12345678' } }); const K4 = r.body.key.id;
+r = await api('/api/admin/ai', { method: 'POST', token: TA, body: { provider: 'nope', model: 'x', key: 'sk-12345678' } }); ok(r.status === 400, 'unknown provider rejected');
+r = await api('/api/admin/ai', { token: TA }); ok(r.body.results.length === 4 && !JSON.stringify(r.body).includes('sk-good-key'), 'AI keys listed without the secret');
+const raw = (await db.pool.query('SELECT key_enc FROM ai_keys WHERE id = $1', [K2])).rows[0].key_enc; ok(!raw.includes('sk-good'), 'AI keys encrypted in the database');
+r = await api(`/api/admin/ai/${K3}/test`, { method: 'POST', token: TA }); ok(r.body.ok && r.body.reply === 'Hello from Claude.' && aiCalls.at(-1)[1] === 'sk-ant-abcdefgh', 'test Anthropic key');
+r = await api(`/api/admin/ai/${K4}/test`, { method: 'POST', token: TA }); ok(r.body.ok && r.body.reply === 'Hello from Gemini.', 'test Gemini key');
+r = await api('/api/config'); ok(r.body.ai.search === true, 'AI turns on in the app once a key exists');
+r = await api('/api/ai/search', { method: 'POST', body: { q: 'water leaking under my sink, need someone tonight', country: 'PK' } });
+ok(r.status === 200 && JSON.stringify(r.body.categories) === '["plumber","ac-repair"]' && r.body.openNow && r.body.comesToYou && r.body.reply.includes('plumber'), 'AI search: falls back past a broken key, keeps only real categories');
+ok(aiCalls.at(-1)[1] === 'Bearer sk-good-key-12345678', 'AI request sent with the decrypted key');
+r = (await db.pool.query('SELECT last_error FROM ai_keys WHERE priority = 1')).rows[0]; ok(r.last_error && r.last_error.includes('provider down'), 'failing key error recorded for the admin');
+r = await api('/api/ai/describe', { method: 'POST', body: { name: 'Cool Breeze', category: 'ac-repair' } }); ok(r.status === 401, 'AI writing needs sign-in');
+r = await api('/api/ai/describe', { method: 'POST', token: T1, body: { name: 'Cool Breeze', category: 'ac-repair', notes: 'ac install, gas refill' } }); ok(r.body.text.startsWith('Expert AC repair'), 'AI writes a description');
+r = await api(`/api/admin/ai/${K2}`, { method: 'PATCH', token: TA, body: { enabled: false } }); ok(r.body.key.enabled === false, 'disable an AI key');
+for (const k of (await api('/api/admin/ai', { token: TA })).body.results) await api('/api/admin/ai/' + k.id, { method: 'DELETE', token: TA });
+r = await api('/api/ai/search', { method: 'POST', body: { q: 'plumber please' } }); ok(r.status === 503, 'AI off when every key is removed');
+// password + audit
+r = await api('/api/admin/password', { method: 'POST', token: TA, body: { current: 'nope', next: 'New-admin-pass-456' } }); ok(r.status === 400, 'password change needs the current password');
+r = await api('/api/admin/password', { method: 'POST', token: TA, body: { current: 'Admin-pass-123', next: 'New-admin-pass-456' } }); ok(r.body.ok, 'admin changes password');
+r = await api('/api/auth/login', { method: 'POST', body: { email: 'boss@example.com', password: 'New-admin-pass-456' } }); ok(r.status === 200, 'new admin password works');
+await ensureAdmin(); r = await api('/api/auth/login', { method: 'POST', body: { email: 'boss@example.com', password: 'New-admin-pass-456' } }); ok(r.status === 200, 'restart does not reset the changed password');
+r = await api('/api/admin/audit', { token: TA }); ok(r.body.results.some((a) => a.action === 'ai.add' && a.email === 'boss@example.com'), 'admin actions are logged');
 
 // delete
 r = await api('/api/businesses/' + B2, { method: 'DELETE', token: T2 }); ok(r.status === 403, 'others cannot delete');

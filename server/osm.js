@@ -2,11 +2,15 @@
 // so the app shows nearby businesses from day one without hammering the free public services.
 import { config } from './config.js';
 import { pool } from './db.js';
-import { CATEGORIES, CAT } from '../shared/categories.js';
+import * as cats from '../shared/categories.js';
+const { CATEGORIES, CAT } = cats;
 
-const UA = `FindHelp/1.0 (worldwide local business finder; ${config.contactEmail})`;
-const TAG_TO_CAT = new Map();
-for (const c of CATEGORIES) for (const t of c.osm) if (!TAG_TO_CAT.has(t)) TAG_TO_CAT.set(t, c.id);
+const UA = `Nearby/1.0 (worldwide local business finder; ${config.contactEmail})`;
+const TAG_TO_CAT = new Map(); let tagVersion = -1;
+function tagMap() {
+  if (tagVersion !== cats.categoryVersion) { TAG_TO_CAT.clear(); for (const c of CATEGORIES) for (const t of c.osm) if (!TAG_TO_CAT.has(t)) TAG_TO_CAT.set(t, c.id); tagVersion = cats.categoryVersion; }
+  return TAG_TO_CAT;
+}
 
 async function cached(key, maxAgeDays, fetcher) {
   const { rows } = await pool.query("SELECT data FROM map_cache WHERE key = $1 AND fetched_at > now() - ($2 || ' days')::interval", [key, String(maxAgeDays)]);
@@ -27,7 +31,7 @@ async function fetchJson(url, opts = {}, ms = 25000) {
 
 function catOf(tags) {
   for (const [k, v] of Object.entries(tags)) {
-    if (TAG_TO_CAT.has(`${k}=${v}`)) return TAG_TO_CAT.get(`${k}=${v}`);
+    const m = tagMap(); if (m.has(`${k}=${v}`)) return m.get(`${k}=${v}`);
   }
   return null;
 }
@@ -70,7 +74,7 @@ export async function nearbyPlaces(lat, lng, cat, radiusKm) {
     return await cached(key, config.osmCacheDays, async () => {
       let body;
       if (cat) {
-        const c = CAT[cat]; if (!c) return [];
+        const c = CAT[cat]; if (!c || !c.osm.length) return [];
         const sel = c.osm.map((t) => { const [k, v] = t.split('='); const f = v === '*' ? `["${k}"]` : `["${k}"="${v}"]`; return `nwr${f}["name"](around:${r},${gl},${gg});`; }).join('');
         body = `[out:json][timeout:20];(${sel});out center tags 120;`;
       } else {

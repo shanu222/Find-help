@@ -17,6 +17,7 @@ http.createServer((req, res) => {
       return res.end(JSON.stringify({ elements: keep }));
     }
     const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/ai/chat/completions') { const sys = JSON.parse(body).messages[0].content; return res.end(JSON.stringify({ choices: [{ message: { content: sys.includes('Pick the categories') ? '{"categories":["plumber"],"openNow":true,"comesToYou":true,"search":"leak","reply":"A plumber can fix a leaking pipe."}' : 'Friendly AC repair and gas refill at your home, with honest prices.' } }] })); }
     if (u.pathname === '/search') {
       if (/london/i.test(u.searchParams.get('q') || '')) return res.end(JSON.stringify([{ display_name: 'Camden Town, London, England, United Kingdom', lat: '51.5390', lon: '-0.1426', address: { city: 'London', country_code: 'gb' } }]));
       return res.end(JSON.stringify([{ display_name: 'Saddar, Rawalpindi, Punjab, Pakistan', lat: '33.5973', lon: '73.0479', address: { city: 'Rawalpindi', country_code: 'pk' } }, { display_name: 'Rawal Enclave, Islamabad, Pakistan', lat: '33.6250', lon: '73.1100', address: { city: 'Islamabad', country_code: 'pk' } }]));

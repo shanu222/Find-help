@@ -1,12 +1,12 @@
-# Deploying Find Help
+# Deploying Nearby
 
 Order: **1. Railway (API + database) → 2. Cloudflare R2 (photos, optional) → 3. Vercel (web app).**
 
 ## 1. Railway: API and PostgreSQL
 1. Go to **New Project → Deploy from GitHub repo** and pick `shanu222/find-help`.
 2. Click **+ New → Database → PostgreSQL**.
-3. Go to **Settings → Networking → Generate Domain**, using port `8080`. Copy the address, for example `https://find-help-production.up.railway.app`.
-4. In the find-help service, go to **Variables → Raw Editor** and paste:
+3. Go to **Settings → Networking → Generate Domain**, using port `8080`. Copy the address, for example `https://nearby-production.up.railway.app`.
+4. In the nearby service, go to **Variables → Raw Editor** and paste:
 ```
 DATABASE_URL=${{Postgres.DATABASE_URL}}
 NODE_ENV=production
@@ -14,16 +14,20 @@ TOKEN_PEPPER=PASTE-A-LONG-RANDOM-SECRET
 ALLOWED_ORIGINS=https://YOUR-APP.vercel.app,https://localhost
 PUBLIC_API_URL=https://YOUR-RAILWAY-DOMAIN.up.railway.app
 ADMIN_KEY=PASTE-ANOTHER-LONG-RANDOM-SECRET
+AI_KEYS_SECRET=PASTE-A-THIRD-LONG-RANDOM-SECRET
+ADMIN_EMAIL=your-admin-email@example.com
+ADMIN_PASSWORD=your-first-admin-password
 CONTACT_EMAIL=shahnawaz@sustainablesolution360.com
 ```
    - Make each secret with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
-   - **Never change `TOKEN_PEPPER`** after launch, or everyone is signed out.
+   - **Never change `TOKEN_PEPPER` or `AI_KEYS_SECRET`** after launch: changing the first signs everyone out, changing the second makes saved AI keys unreadable (you would have to add them again).
+   - `ADMIN_EMAIL` / `ADMIN_PASSWORD` create the admin account on the first start. After that, change the password inside the admin panel (Security). Restarting never resets a password you changed there.
    - `CONTACT_EMAIL` is sent to OpenStreetMap with map requests, as their usage policy asks.
 5. **Deploy.** Open `https://YOUR-RAILWAY-DOMAIN/api/health` and check it shows `"ok":true,"db":true`. The tables are created automatically.
 
 ## 2. Cloudflare R2: photos (recommended, optional)
 Without R2, photos are saved in PostgreSQL, which works fine at the start. Switch to R2 when you grow; it's cheaper and faster.
-1. In the Cloudflare dashboard, go to **R2 → Create bucket** and name it `find-help-photos`.
+1. In the Cloudflare dashboard, go to **R2 → Create bucket** and name it `nearby-photos`.
 2. Open the bucket, go to **Settings → Public access**, and turn on the **R2.dev subdomain** (or connect a custom domain such as `photos.yourdomain.com`). Copy the public URL.
 3. Go to **R2 → Manage R2 API Tokens → Create API token** with permission **Object Read & Write**, restricted to this bucket. Copy the Access Key ID and the Secret Access Key.
 4. Your **Account ID** is shown on the R2 overview page.
@@ -32,7 +36,7 @@ Without R2, photos are saved in PostgreSQL, which works fine at the start. Switc
 R2_ACCOUNT_ID=your-account-id
 R2_ACCESS_KEY_ID=your-access-key-id
 R2_SECRET_ACCESS_KEY=your-secret-access-key
-R2_BUCKET=find-help-photos
+R2_BUCKET=nearby-photos
 R2_PUBLIC_URL=https://pub-xxxxxxxx.r2.dev
 ```
 `/api/health` will then show `"storage":"cloudflare-r2"`. Photos uploaded before R2 keep working from the database.
@@ -62,6 +66,27 @@ NOMINATIM_URL=https://your-nominatim-provider.example.com
 OVERPASS_URL=https://your-overpass-provider.example.com/api/interpreter
 ```
 
+## Admin panel
+Open `https://YOUR-APP.vercel.app/#/admin` and sign in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`. (Signed in on the site with that account, Account → Admin panel also opens it.)
+
+| Section | What you can change |
+|---|---|
+| Dashboard | Users, listings, views, reviews, reports, AI use, listings by country and category |
+| App & branding | App name, tagline, brand colour, home texts, WhatsApp greeting, contact email, announcement bar, maintenance mode |
+| Features & limits | Sign-ups, new listings, reviews, OpenStreetMap places, AI search, AI writing; photos per listing, listings per user, reports before auto-hide, AI searches per hour, extra AI instructions |
+| Categories | Rename, re-icon or hide any category; choose the Popular list; add new categories with search words and map tags |
+| Listings | Search, open, edit, verify (blue tick), hide, restore, delete |
+| Users | Search, make or remove admins, suspend (signs out and hides their listings), delete |
+| Reports | Reported listings: restore, hide or delete |
+| AI models | Add, test, enable or disable, prioritise, replace or remove API keys for OpenAI, Anthropic (Claude), Google Gemini, Groq, Mistral, DeepSeek, xAI, OpenRouter, Together, Perplexity or any OpenAI-compatible service |
+| Pages | About, Privacy policy and Terms of use, with simple formatting |
+| Advanced | Every setting as JSON; reset to defaults |
+| Security | Change the admin password; log of admin changes |
+
+**How changes reach the apps:** the website and the Android app download the settings from `/api/config` every time they start (and keep a copy for offline use). So changes appear on the next open, with no new build and no Play Store update. Two things live inside the Android package itself and need a new APK/AAB to change: the launcher name and icon under the phone's home screen, and the app ID.
+
+**AI keys:** they're encrypted in the database with `AI_KEYS_SECRET`, used only by the server, and only the last 4 characters are ever shown. When at least one key is enabled (and the AI features are on), visitors see "✨ Describe your problem" on the home page and owners get "✨ Write it for me with AI" when adding a listing. If a provider fails, the next enabled key is used.
+
 ## Moderation
 - List reported listings:
   `curl -H "X-Admin-Key: YOUR_ADMIN_KEY" https://YOUR-RAILWAY-DOMAIN/api/admin/reports`
@@ -75,7 +100,9 @@ OVERPASS_URL=https://your-overpass-provider.example.com/api/interpreter
 | TOKEN_PEPPER | Railway | yes | Protects sign-in tokens (32+ characters, never change) |
 | ALLOWED_ORIGINS | Railway | yes | Sites allowed to use the API (comma-separated) |
 | PUBLIC_API_URL | Railway | recommended | Full links for photos stored in the database |
-| ADMIN_KEY | Railway | for moderation | Admin endpoints |
+| ADMIN_EMAIL, ADMIN_PASSWORD | Railway | yes | Creates the admin account on first start |
+| AI_KEYS_SECRET | Railway | recommended | Encrypts AI keys (never change) |
+| ADMIN_KEY | Railway | optional | Admin API access for scripts (header X-Admin-Key) |
 | CONTACT_EMAIL | Railway | recommended | Contact sent to OpenStreetMap services |
 | R2_* | Railway | optional | Cloudflare R2 photo storage |
 | OSM_CACHE_DAYS | Railway | no (7) | How long map results are cached |

@@ -2,15 +2,15 @@
 import L from 'leaflet';
 import { CAT } from '../shared/categories.js';
 
-const TILE = window.FH_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-const ATTR = window.FH_TILE_ATTR || '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
+const TILE = window.NB_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const ATTR = window.NB_TILE_ATTR || '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
 
 export function makeMap(el, { lat, lng, zoom = 14, interactive = true } = {}) {
   const map = L.map(el, { fadeAnimation: false, markerZoomAnimation: false, zoomControl: interactive, attributionControl: true, dragging: interactive, scrollWheelZoom: interactive, doubleClickZoom: interactive, touchZoom: interactive, keyboard: interactive, tap: interactive });
   L.tileLayer(TILE, { maxZoom: 19, attribution: ATTR, crossOrigin: true }).addTo(map);
   map.setView([lat, lng], zoom);
   map.attributionControl.setPrefix(false);
-  setTimeout(() => { if (!map._fhGone) map.invalidateSize(); }, 50);
+  setTimeout(() => { if (!map._nbGone) map.invalidateSize(); }, 50);
   return map;
 }
 
@@ -29,7 +29,7 @@ export function resultsMap(el, center, items, onPick) {
     layer.clearLayers(); markers.clear();
     const pts = [[center.lat, center.lng]];
     for (const it of list) {
-      const m = L.marker([it.lat, it.lng], { icon: pinIcon(it.category, { own: it.source === 'findhelp' }), title: it.name, riseOnHover: true }).addTo(layer);
+      const m = L.marker([it.lat, it.lng], { icon: pinIcon(it.category, { own: it.source === 'nearby' }), title: it.name, riseOnHover: true }).addTo(layer);
       m.on('click', () => onPick(it));
       markers.set(it.id, m); pts.push([it.lat, it.lng]);
     }
@@ -45,7 +45,7 @@ export function pinPicker(el, { lat, lng, zoom = 17, radiusKm = 0, onMove }) {
   let circle = null;
   const setRadius = (km) => {
     if (circle) { circle.remove(); circle = null; }
-    if (km > 0) { circle = L.circle(map.getCenter(), { radius: km * 1000, color: '#0b8f6c', weight: 1.5, fillOpacity: 0.08 }).addTo(map); }
+    if (km > 0) { circle = L.circle(map.getCenter(), { radius: km * 1000, color: getComputedStyle(document.documentElement).getPropertyValue('--brand').trim() || '#0b8f6c', weight: 1.5, fillOpacity: 0.08 }).addTo(map); }
   };
   setRadius(radiusKm);
   map.on('move', () => { if (circle) circle.setLatLng(map.getCenter()); });
@@ -55,14 +55,14 @@ export function pinPicker(el, { lat, lng, zoom = 17, radiusKm = 0, onMove }) {
 
 export function miniMap(el, it) {
   const map = makeMap(el, { lat: it.lat, lng: it.lng, zoom: 16, interactive: false });
-  L.marker([it.lat, it.lng], { icon: pinIcon(it.category, { own: it.source === 'findhelp' }) }).addTo(map);
-  if (it.kind === 'worker' && it.service_km) L.circle([it.lat, it.lng], { radius: it.service_km * 1000, color: '#0b8f6c', weight: 1, fillOpacity: 0.06 }).addTo(map);
+  L.marker([it.lat, it.lng], { icon: pinIcon(it.category, { own: it.source === 'nearby' }) }).addTo(map);
+  if (it.kind === 'worker' && it.service_km) L.circle([it.lat, it.lng], { radius: it.service_km * 1000, color: getComputedStyle(document.documentElement).getPropertyValue('--brand').trim() || '#0b8f6c', weight: 1, fillOpacity: 0.06 }).addTo(map);
   return map;
 }
 
 /** Removes a map safely even if it is still animating (prevents errors when leaving a page mid-zoom). */
 export function dispose(map) {
-  if (!map || map._fhGone) return; map._fhGone = true;
+  if (!map || map._nbGone) return; map._nbGone = true;
   try { map.off(); map.stop(); } catch (e) { /* ignore */ }
   // a zoom animation still running would fire on a removed map: let it finish first
   setTimeout(() => { try { map.remove(); } catch (e) { /* already gone */ } }, map._animatingZoom ? 450 : 0);

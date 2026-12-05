@@ -1,6 +1,6 @@
 {
-  "name": "Find Help: find anything near you",
-  "short_name": "Find Help",
+  "name": "Nearby: find anything near you",
+  "short_name": "Nearby",
   "description": "Find electricians, plumbers, hotels, car washes, clinics and every service near you. List your business free.",
   "start_url": "./",
   "scope": "./",

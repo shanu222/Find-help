@@ -1,5 +1,7 @@
-// Find Help web app: explore nearby, categories, map, details, add/edit listings, account.
-import { CATEGORIES, CAT, GROUPS, DAYS, openStatus, fmtTime, distanceKm, matchCategories } from '../shared/categories.js';
+// Nearby web app: explore nearby, categories, map, details, add/edit listings, account.
+import { CATEGORIES, CAT, GROUPS, DAYS, openStatus, fmtTime, distanceKm, matchCategories, CAT_OVERRIDES, isHidden, catIcon } from '../shared/categories.js';
+import { cfg, loadConfig, setConfig } from './config.js';
+import { viewAdmin } from './admin.js';
 import { countryProfile, COUNTRY_CODES, countryName, isCountry } from '../shared/countries.js';
 import { normalizePhone, formatPhone, phoneExample } from '../shared/phone.js';
 import { api, API, ApiError, session, setSession, signedIn, loc, setLoc, hasLoc, locate, saved, isSaved, toggleSaved, recent, addRecent, draft, photoUrl, prefs, setPrefs, lang, deviceTz, localeCountry } from './api.js';
@@ -25,7 +27,12 @@ function setCountry(cc, source) {
   setPrefs({ country: cc, countrySource: source }); R = countryProfile(cc); updateLocLabel();
   return changed;
 }
-const catName = (id) => R.names[id] || CAT[id]?.name || '';
+const catName = (id) => CAT_OVERRIDES[id]?.name || R.names[id] || CAT[id]?.name || '';
+const S = () => cfg.settings;
+const appName = () => S().appName || 'Nearby';
+const isAdminUser = () => session.user?.role === 'admin';
+const popularIds = () => (S().popular?.length ? S().popular : R.popular).filter((id) => CAT[id] && !isHidden(id));
+const visibleCats = () => CATEGORIES.filter((c) => !isHidden(c.id));
 const useMiles = () => (prefs.units === 'mi' ? true : prefs.units === 'km' ? false : R.miles);
 const KM_PER_MI = 1.609344;
 const distText = (km) => {
@@ -53,7 +60,7 @@ function toast(text, kind = '') {
 }
 const starText = (r, n) => (r ? `<span class="stars">★ ${r.toFixed(1)}</span><span>(${n})</span>` : '');
 const telHref = (p) => 'tel:' + p;
-const waHref = (p, name) => `https://wa.me/${String(p).replace(/\D/g, '')}?text=${encodeURIComponent(`Hello! I found ${name} on Find Help.`)}`;
+const waHref = (p, name) => `https://wa.me/${String(p).replace(/\D/g, '')}?text=${encodeURIComponent((S().whatsappGreeting || 'Hello! I found {name} on {app}.').replace(/\{name\}/g, name).replace(/\{app\}/g, appName()))}`;
 const dirHref = (it) => `https://www.google.com/maps/dir/?api=1&destination=${it.lat},${it.lng}`;
 const ICON = {
   back: '<svg viewBox="0 0 24 24"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z" fill="currentColor"/></svg>',
@@ -138,7 +145,7 @@ const here = () => (hasLoc() ? { lat: loc.lat, lng: loc.lng } : WORLD);
 // Country + units picker.
 function countrySheet() {
   const list = COUNTRY_CODES.map((cc) => ({ cc, name: countryName(cc), flag: countryProfile(cc).flag })).sort((a, b) => a.name.localeCompare(b.name));
-  const el = sheet(`<h2>Country & units</h2><p class="muted">Find Help works worldwide. Your country sets service names, currency, phone format and the clock. It changes on its own when you choose a place in another country.</p>
+  const el = sheet(`<h2>Country & units</h2><p class="muted">${esc(appName())} works worldwide. Your country sets service names, currency, phone format and the clock. It changes on its own when you choose a place in another country.</p>
     <div class="field"><label>Distance</label><div class="chips">${[['auto', `Automatic (${R.miles ? 'miles' : 'km'})`], ['km', 'Kilometres'], ['mi', 'Miles']].map(([v, l]) => `<button class="chip ${prefs.units === v ? 'on' : ''}" data-a="u:${v}">${l}</button>`).join('')}</div></div>
     <div class="field"><label for="cq">Country</label><input class="inp" id="cq" placeholder="Search countries" autocomplete="off"></div>
     <div class="clist" id="clist"></div>`, {
@@ -165,7 +172,7 @@ function merge(own, osm) {
     const dup = own.some((o) => o.name.toLowerCase() === p.name.toLowerCase() && distanceKm(o, p) < 0.2);
     if (!dup) out.push(p);
   }
-  return out.sort((a, b) => (a.distance - (a.source === 'findhelp' ? 0.25 : 0)) - (b.distance - (b.source === 'findhelp' ? 0.25 : 0)));
+  return out.sort((a, b) => (a.distance - (a.source === 'nearby' ? 0.25 : 0)) - (b.distance - (b.source === 'nearby' ? 0.25 : 0)));
 }
 async function fetchNearby({ cat = null, q = '', radius = 10, osm = true, at = here() } = {}) {
   const p = new URLSearchParams({ lat: at.lat, lng: at.lng, radius });
@@ -178,7 +185,7 @@ async function fetchNearby({ cat = null, q = '', radius = 10, osm = true, at = h
 
 // ---------------- cards ----------------
 function statusOf(it) {
-  if (it.source === 'findhelp') return openStatus(it.hours, { tz: it.tz, hour12: R.hour12 });
+  if (it.source === 'nearby') return openStatus(it.hours, { tz: it.tz, hour12: R.hour12 });
   if (it.hoursText === '24/7') return { open: true, label: 'Open 24 hours' };
   return { open: null, label: it.hoursText ? 'Hours: ' + it.hoursText : '' };
 }
@@ -186,14 +193,14 @@ function cardHtml(it) {
   const c = CAT[it.category] || { icon: '📍', name: '' };
   const st = statusOf(it);
   const photo = it.photos?.[0] || it.photo;
-  const href = it.source === 'findhelp' ? `#/p/${it.id}` : `#/o/${encodeURIComponent(it.id)}`;
+  const href = it.source === 'nearby' ? `#/p/${it.id}` : `#/o/${encodeURIComponent(it.id)}`;
   const phone = it.whatsapp || it.phone;
   return `<article class="card" data-id="${esc(it.id)}">
-    <a class="ph" href="${href}" aria-label="${esc(it.name)}">${photo ? `<img src="${esc(photoUrl(photo))}" alt="" loading="lazy">` : c.icon}</a>
-    <div class="bd"><a href="${href}"><h3>${esc(it.name)}</h3></a>
+    <a class="ph" href="${href}" aria-label="${esc(it.name)}">${photo ? `<img src="${esc(photoUrl(photo))}" alt="" loading="lazy">` : catIcon(it.category)}</a>
+    <div class="bd"><a href="${href}"><h3>${esc(it.name)}${it.verified ? ' <span class="verified" title="Verified">✔</span>' : ''}</h3></a>
       <div class="meta"><b>${esc(catName(it.category) || c.name)}</b>${it.distance != null ? `<span>${distText(it.distance)}</span>` : ''}${starText(it.rating, it.reviews)}</div>
       <div class="meta">${st.open === true ? `<span class="open">${esc(st.label)}</span>` : st.open === false ? `<span class="closed">${esc(st.label)}</span>` : ''}
-        ${it.source === 'findhelp' ? (it.kind === 'worker' ? `<span class="badge go">Comes to you${it.service_km ? ` · ${rangeText(it.service_km)}` : ''}</span>` : '<span class="badge own">✓ On Find Help</span>') : '<span class="badge osm">Map listing</span>'}</div>
+        ${it.source === 'nearby' ? (it.kind === 'worker' ? `<span class="badge go">Comes to you${it.service_km ? ` · ${rangeText(it.service_km)}` : ''}</span>` : `<span class="badge own">✓ On ${esc(appName())}</span>`) : '<span class="badge osm">Map listing</span>'}</div>
       <div class="acts">${it.phone ? `<a href="${telHref(it.phone)}">📞 Call</a>` : ''}${it.whatsapp ? `<a class="wa" href="${waHref(it.whatsapp, it.name)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<a href="${dirHref(it)}" target="_blank" rel="noopener">🧭 Directions</a></div>
     </div>
     <button class="save ${isSaved(it.id) ? 'on' : ''}" data-save="${esc(it.id)}" aria-label="Save">${isSaved(it.id) ? ICON.saved : ICON.save}</button>
@@ -208,25 +215,26 @@ function bindSave(root) {
     toast(on ? 'Saved' : 'Removed from saved', on ? 'ok' : '');
   });
 }
-const needLocHtml = () => `<div class="empty"><span class="big">📍</span><b>Where should we look?</b><p>Share your location or search any city or area in the world.</p><button class="btn primary" onclick="FH.pickArea()">Choose your area</button></div>`;
+const needLocHtml = () => `<div class="empty"><span class="big">📍</span><b>Where should we look?</b><p>Share your location or search any city or area in the world.</p><button class="btn primary" onclick="NB.pickArea()">Choose your area</button></div>`;
 const skeleton = (n = 4) => Array.from({ length: n }, () => '<div class="skel"></div>').join('');
 const emptyHtml = (title, text, cta = true) => `<div class="empty"><span class="big">🔎</span><b>${title}</b>${text}${cta ? '<div style="margin-top:14px"><a class="btn primary" href="#/add">+ List a business here</a></div>' : ''}</div>`;
 
 // ---------------- views ----------------
 function viewHome() {
   view.innerHTML = `<div class="wrap">
-    <section class="hero"><h1>Find anything <em>near you</em></h1><p class="muted" style="margin:6px 0 0">Electricians, plumbers, hotels, car washes, clinics and more${R.cc ? ` in ${esc(R.name)} ${R.flag}` : ', anywhere in the world'}.</p>
+    <section class="hero"><h1>${esc(S().heroTitle)} <em>${esc(S().heroHighlight)}</em></h1><p class="muted" style="margin:6px 0 0">${esc(String(S().heroText || '').replace(/\.\s*$/, ''))}${R.cc ? ` in ${esc(R.name)} ${R.flag}` : ', anywhere in the world'}.</p>
       <div class="search"><svg viewBox="0 0 24 24"><path d="M10 2a8 8 0 0 1 6.3 12.9l5.4 5.4-1.4 1.4-5.4-5.4A8 8 0 1 1 10 2zm0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12z" fill="currentColor"/></svg>
         <input class="inp" id="q" type="search" placeholder="Search ${esc(catName('electrician').toLowerCase())}, ${esc(catName('hotel').toLowerCase())}, ${esc(catName('car-wash').toLowerCase())}…" autocomplete="off" enterkeyhint="search" aria-label="Search">
-        <div class="suggest" id="sug" hidden></div></div></section>
+        <div class="suggest" id="sug" hidden></div></div>${cfg.ai.search ? '<button class="aibtn" data-ai>✨ Describe your problem, AI finds the right help</button>' : ''}</section>
     <div class="section"><h2>Popular</h2><button data-allcats>All categories</button></div>
-    <div class="cats">${R.popular.map((id) => { const c = CAT[id]; return `<a class="cat" href="#/c/${id}"><span class="ic">${c.icon}</span>${esc(catName(id))}</a>`; }).join('')}</div>
+    <div class="cats">${popularIds().map((id) => `<a class="cat" href="#/c/${id}"><span class="ic">${catIcon(id)}</span>${esc(catName(id))}</a>`).join('')}</div>
     <a class="cta" href="#/add"><span class="big">🏪</span><span style="flex:1"><b>Own a shop or offer a service?</b><small>List it free with your exact location. Customers nearby will find you.</small></span><span class="btn sm">List free</span></a>
     <div class="section"><h2>Near you</h2><a href="#/map">View map</a></div>
     <div class="list grid2" id="near">${skeleton()}</div>
   </div>`;
   bindSearch($('#q'), $('#sug'));
   $('[data-allcats]').onclick = () => allCatsSheet();
+  const aib = $('[data-ai]'); if (aib) aib.onclick = () => aiSheet();
   bindSave(view);
   const near = $('#near');
   if (!hasLoc()) { near.innerHTML = needLocHtml(); return; }
@@ -236,7 +244,7 @@ function viewHome() {
 }
 
 function allCatsSheet() {
-  sheet(`<h2>All categories</h2>${GROUPS.map((g) => `<div class="grp">${g.icon} ${g.name}</div><div class="cats">${CATEGORIES.filter((c) => c.group === g.id).map((c) => `<a class="cat" href="#/c/${c.id}" data-a="go"><span class="ic">${c.icon}</span>${esc(catName(c.id))}</a>`).join('')}</div>`).join('')}`, {
+  sheet(`<h2>All categories</h2>${GROUPS.map((g) => { const list = visibleCats().filter((c) => c.group === g.id); return list.length ? `<div class="grp">${g.icon} ${g.name}</div><div class="cats">${list.map((c) => `<a class="cat" href="#/c/${c.id}" data-a="go"><span class="ic">${catIcon(c.id)}</span>${esc(catName(c.id))}</a>`).join('')}</div>` : ''; }).join('')}`, {
     onAction: (a) => { if (a === 'go') { sheetGuard = false; closeSheet(true); } },
   });
 }
@@ -249,7 +257,7 @@ function bindSearch(input, box) {
       html = recent.list.length ? recent.list.map((r) => `<button data-q="${esc(r)}"><span class="ic">🕘</span><span><b>${esc(r)}</b></span></button>`).join('') : '';
     } else {
       const cats = findCats(v).slice(0, 6);
-      html = cats.map((c) => `<button data-cat="${c.id}"><span class="ic">${c.icon}</span><span><b>${esc(catName(c.id))}</b><small>Category · near you</small></span></button>`).join('');
+      html = cats.map((c) => `<button data-cat="${c.id}"><span class="ic">${catIcon(c.id)}</span><span><b>${esc(catName(c.id))}</b><small>Category · near you</small></span></button>`).join('');
       html += `<button data-q="${esc(v)}"><span class="ic">${ICON.search}</span><span><b>Search “${esc(v)}”</b><small>Names, services and areas</small></span></button>`;
     }
     box.innerHTML = html; box.hidden = !html;
@@ -266,15 +274,15 @@ function bindSearch(input, box) {
 }
 
 // Category or text search results, with filters and an optional map.
-function viewResults({ cat = null, q = '' }) {
+function viewResults({ cat = null, q = '', params = new URLSearchParams() }) {
   const c = cat ? CAT[cat] : null;
   if (cat && !c) { location.hash = '#/'; return; }
   const steps = radiusSteps();
-  const st = { radius: steps[c?.mobile ? 3 : 2][0], open: false, rated: false, kind: 'all', map: matchMedia('(min-width: 900px)').matches };
+  const st = { radius: steps[c?.mobile ? 3 : 2][0], open: params.get('open') === '1', rated: false, kind: params.get('worker') === '1' && c?.mobile ? 'worker' : 'all', map: matchMedia('(min-width: 900px)').matches };
   const qCats = q ? findCats(q).slice(0, 8) : [];
   view.innerHTML = `<div class="wrap">
-    <div class="pagehead"><a class="back" href="#/" aria-label="Back">${ICON.back}</a><h1>${c ? `${c.icon} ${esc(catName(cat))}` : `“${esc(q)}”`}</h1></div>
-    ${qCats.length ? `<div class="chips">${qCats.map((x) => `<a class="chip" href="#/c/${x.id}">${x.icon} ${esc(catName(x.id))}</a>`).join('')}</div>` : ''}
+    <div class="pagehead"><a class="back" href="#/" aria-label="Back">${ICON.back}</a><h1>${c ? `${catIcon(cat)} ${esc(catName(cat))}` : `“${esc(q)}”`}</h1></div>
+    ${qCats.length ? `<div class="chips">${qCats.map((x) => `<a class="chip" href="#/c/${x.id}">${catIcon(x.id)} ${esc(catName(x.id))}</a>`).join('')}</div>` : ''}
     <div class="chips" id="filters"></div>
     <div class="split" id="split"><div class="list" id="res">${skeleton()}</div><div class="mapbox" id="rmap" hidden></div></div></div>`;
   bindSave(view);
@@ -291,8 +299,8 @@ function viewResults({ cat = null, q = '' }) {
     $('#res').innerHTML = list.length ? list.map(cardHtml).join('') : emptyHtml(c ? `No ${esc(catName(cat).toLowerCase())} found within ${rangeText(st.radius)}` : 'No results', `<p>${st.radius < steps[steps.length - 1][0] ? 'Try a bigger distance, or ' : ''}try a nearby area. If you offer this service, list it free.</p>`);
     $('#split').classList.toggle('withmap', st.map); $('#rmap').hidden = !st.map;
     if (st.map) {
-      if (!rmap) { rmap = resultsMap($('#rmap'), here(), list, (it) => { location.hash = it.source === 'findhelp' ? `#/p/${it.id}` : `#/o/${encodeURIComponent(it.id)}`; }); cleanup.push(() => dispose(rmap.map)); }
-      else { rmap.setItems(list); setTimeout(() => { if (!rmap.map._fhGone) rmap.map.invalidateSize(); }, 50); }
+      if (!rmap) { rmap = resultsMap($('#rmap'), here(), list, (it) => { location.hash = it.source === 'nearby' ? `#/p/${it.id}` : `#/o/${encodeURIComponent(it.id)}`; }); cleanup.push(() => dispose(rmap.map)); }
+      else { rmap.setItems(list); setTimeout(() => { if (!rmap.map._nbGone) rmap.map.invalidateSize(); }, 50); }
     }
   };
   $('#filters').addEventListener('click', (e) => {
@@ -301,6 +309,7 @@ function viewResults({ cat = null, q = '' }) {
     const f = b.dataset.f; if (f === 'open') st.open = !st.open; if (f === 'rated') st.rated = !st.rated; if (f === 'worker') st.kind = st.kind === 'worker' ? 'all' : 'worker'; if (f === 'map') st.map = !st.map;
     draw();
   });
+  const seq = renderSeq;
   const load = async () => {
     if (!hasLoc()) { $('#res').innerHTML = needLocHtml(); return; }
     $('#res').innerHTML = skeleton();
@@ -310,8 +319,9 @@ function viewResults({ cat = null, q = '' }) {
         const parts = await Promise.all([fetchNearby({ q, radius: 40, osm: false }), ...qCats.slice(0, 2).map((x) => fetchNearby({ cat: x.id, radius: 10 }))]);
         const seen = new Set(); all = parts.flat().filter((x) => !seen.has(x.id) && seen.add(x.id)).sort((a, b) => a.distance - b.distance);
       }
+      if (seq !== renderSeq) return; // the user has moved on to another page
       draw();
-    } catch (e) { $('#res').innerHTML = `<div class="empty"><span class="big">📶</span><b>Couldn't load results</b><p>${esc(e.message)}</p></div>`; }
+    } catch (e) { if (seq !== renderSeq) return; $('#res').innerHTML = `<div class="empty"><span class="big">📶</span><b>Couldn't load results</b><p>${esc(e.message)}</p></div>`; }
   };
   draw(); load();
 }
@@ -321,7 +331,7 @@ function viewMap() {
   const st = { cat: null, at: here() };
   view.innerHTML = `<div class="fullmap" id="fmap"></div><div class="fullmap" style="pointer-events:none;z-index:6"><div class="mapbar" id="mbar" style="pointer-events:auto"></div>
     <button class="btn sm primary areabtn" id="area" hidden style="pointer-events:auto">Search this area</button><div class="mapcard" id="mcard" style="pointer-events:auto"></div></div>`;
-  $('#mbar').innerHTML = `<button class="chip on" data-cat="">All nearby</button>` + R.popular.concat(['hospital', 'fuel', 'bank', 'hotel']).filter((v, i, a) => a.indexOf(v) === i).map((id) => `<button class="chip" data-cat="${id}">${CAT[id].icon} ${esc(catName(id))}</button>`).join('');
+  $('#mbar').innerHTML = `<button class="chip on" data-cat="">All nearby</button>` + popularIds().concat(['hospital', 'fuel', 'bank', 'hotel'].filter((id) => !isHidden(id))).filter((v, i, a) => a.indexOf(v) === i).map((id) => `<button class="chip" data-cat="${id}">${catIcon(id)} ${esc(catName(id))}</button>`).join('');
   const rm = resultsMap($('#fmap'), st.at, [], (it) => { $('#mcard').innerHTML = cardHtml(it); });
   cleanup.push(() => dispose(rm.map));
   bindSave(view);
@@ -331,6 +341,7 @@ function viewMap() {
     $('#mcard').innerHTML = '<div class="card"><span class="spin"></span><span style="margin-left:10px">Loading…</span></div>';
     try {
       const list = await fetchNearby({ cat: st.cat, radius: st.cat ? 10 : 5, at: st.at });
+      if (rm.map._nbGone) return;
       rm.setItems(list.slice(0, 150));
       $('#mcard').innerHTML = list.length ? '' : `<div class="card"><span>Nothing found here. Try another category or area.</span></div>`;
     } catch (e) { $('#mcard').innerHTML = `<div class="card">${esc(e.message)}</div>`; }
@@ -347,8 +358,9 @@ function viewMap() {
 async function viewDetail(id) {
   view.innerHTML = `<div class="wrap"><div class="pagehead"><button class="back" data-back aria-label="Back">${ICON.back}</button><h1></h1></div>${skeleton(2)}</div>`;
   $('[data-back]').onclick = goBack;
-  let data;
-  try { data = await api('/api/businesses/' + id); } catch (e) {
+  let data; const seq = renderSeq;
+  try { data = await api('/api/businesses/' + id); if (seq !== renderSeq) return; } catch (e) {
+    if (seq !== renderSeq) return;
     view.innerHTML = `<div class="wrap"><div class="pagehead"><a class="back" href="#/">${ICON.back}</a><h1>Not available</h1></div><div class="empty"><span class="big">🚫</span><b>${esc(e.message)}</b><a class="btn" href="#/">Back to explore</a></div></div>`;
     return;
   }
@@ -358,7 +370,7 @@ async function viewDetail(id) {
 
 function renderDetail(it, reviews = []) {
   const c = CAT[it.category] || { icon: '📍', name: 'Place' };
-  const own = it.source === 'findhelp'; const st = statusOf(it);
+  const own = it.source === 'nearby'; const st = statusOf(it);
   const todayKey = todayIn(it.tz);
   const tzNote = own && it.tz && it.tz !== deviceTz && it.hours && !it.hours.always ? `<p class="muted" style="font-size:12.5px;margin:8px 0 0">Times are local to this business (${esc(it.tz.replace(/_/g, ' '))}).</p>` : '';
   const hoursHtml = own && it.hours ? (it.hours.always ? '<p class="open">Open 24 hours, 7 days</p>' : `<table class="hours">${weekOrder().map((d) => `<tr class="${d === todayKey ? 'today' : ''}"><td>${DAYNAME[d]}</td><td>${(it.hours[d] || []).length ? it.hours[d].map(([o, cl]) => `${tfmt(o)} – ${tfmt(cl)}`).join(', ') : 'Closed'}</td></tr>`).join('')}</table>${tzNote}`) : it.hoursText ? `<p>${esc(it.hoursText)}</p>` : '<p class="muted">Hours not listed. Call before you go.</p>';
@@ -366,9 +378,9 @@ function renderDetail(it, reviews = []) {
   view.innerHTML = `<div class="wrap" style="max-width:760px">
     <div class="pagehead"><button class="back" data-back aria-label="Back">${ICON.back}</button><h1>${esc(it.name)}</h1>
       <button class="back ${isSaved(it.id) ? 'on' : ''}" data-save="${esc(it.id)}" aria-label="Save" style="color:${isSaved(it.id) ? 'var(--brand)' : 'inherit'}">${isSaved(it.id) ? ICON.saved : ICON.save}</button></div>
-    ${it.photos?.length ? `<div class="gallery">${it.photos.map((p) => `<img src="${esc(photoUrl(p))}" alt="${esc(it.name)}" loading="lazy">`).join('')}</div>` : `<div class="dhero">${c.icon}</div>`}
+    ${it.photos?.length ? `<div class="gallery">${it.photos.map((p) => `<img src="${esc(photoUrl(p))}" alt="${esc(it.name)}" loading="lazy">`).join('')}</div>` : `<div class="dhero">${catIcon(it.category)}</div>`}
     <div class="dhead"><h1>${esc(it.name)}</h1>
-      <div class="meta"><b style="color:var(--ink2)">${c.icon} ${esc(cname)}</b>${it.distance != null ? `<span>${distText(it.distance)} away</span>` : ''}${starText(it.rating, it.reviews)}${price ? `<span>${esc(price)}</span>` : ''}</div>
+      <div class="meta"><b style="color:var(--ink2)">${catIcon(it.category)} ${esc(cname)}</b>${it.verified ? '<span class="verified">✔ Verified</span>' : ''}${it.distance != null ? `<span>${distText(it.distance)} away</span>` : ''}${starText(it.rating, it.reviews)}${price ? `<span>${esc(price)}</span>` : ''}</div>
       <div class="meta">${st.open === true ? `<span class="open">● ${esc(st.label)}</span>` : st.open === false ? `<span class="closed">● ${esc(st.label)}</span>` : ''}
         ${own ? (it.kind === 'worker' ? `<span class="badge go">🛵 Comes to you within ${rangeText(it.service_km || 10)}</span>` : '<span class="badge own">✓ Listed by owner</span>') : '<span class="badge osm">From OpenStreetMap</span>'}</div></div>
     <div class="dacts">
@@ -386,7 +398,7 @@ function renderDetail(it, reviews = []) {
       ${it.website ? `<div class="info"><span class="k">🌐</span><a href="${esc(it.website)}" target="_blank" rel="noopener nofollow">${esc(it.website.replace(/^https?:\/\//, ''))}</a></div>` : ''}
       <div class="minimap" id="mini"></div></div>
     <div class="box"><h2>Opening hours</h2>${hoursHtml}</div>
-    ${own ? `<div class="box"><div style="display:flex;align-items:center;gap:10px"><h2 style="flex:1;margin:0">Reviews ${it.reviews ? `<span class="stars">★ ${it.rating.toFixed(1)}</span> <small class="muted">(${it.reviews})</small>` : ''}</h2>${it.mine ? '' : '<button class="btn sm" data-review>Write a review</button>'}</div>
+    ${own ? `<div class="box"><div style="display:flex;align-items:center;gap:10px"><h2 style="flex:1;margin:0">Reviews ${it.reviews ? `<span class="stars">★ ${it.rating.toFixed(1)}</span> <small class="muted">(${it.reviews})</small>` : ''}</h2>${it.mine || !S().features.reviews ? '' : '<button class="btn sm" data-review>Write a review</button>'}</div>
       <div style="margin-top:8px">${reviews.length ? reviews.map((r) => `<div class="review"><b>${esc(r.name)}</b> <span class="stars">${'★'.repeat(r.rating)}</span><small class="muted"> · ${new Date(r.created_at).toLocaleDateString()}</small>${r.text ? `<p>${esc(r.text)}</p>` : ''}</div>`).join('') : '<p class="muted">No reviews yet. Be the first to share your experience.</p>'}</div></div>`
     : `<div class="claim"><span style="font-size:30px">🏪</span><span style="flex:1"><b>Is this your business?</b><br><small class="muted">Add photos, hours and WhatsApp, and get found by more customers.</small></span><a class="btn sm primary" href="#/add?claim=${encodeURIComponent(it.id)}">List it</a></div>`}
     ${own && !it.mine ? '<p style="text-align:center"><button class="btn sm" data-report style="color:var(--muted)">⚑ Report this listing</button></p>' : ''}
@@ -395,8 +407,8 @@ function renderDetail(it, reviews = []) {
   bindSave(view);
   const mm = miniMap($('#mini'), it); cleanup.push(() => dispose(mm));
   $('[data-share]').onclick = async () => {
-    const url = `${(window.FH_PUBLIC_URL || location.origin + location.pathname).replace(/\/$/, '')}/#/${own ? 'p/' + it.id : 'o/' + encodeURIComponent(it.id)}`;
-    const text = `${it.name} (${cname}) on Find Help${it.phone ? ' · ' + formatPhone(it.phone) : ''}`;
+    const url = `${(window.NB_PUBLIC_URL || location.origin + location.pathname).replace(/\/$/, '')}/#/${own ? 'p/' + it.id : 'o/' + encodeURIComponent(it.id)}`;
+    const text = `${it.name} (${cname}) on ${appName()}${it.phone ? ' · ' + formatPhone(it.phone) : ''}`;
     if (navigator.share) { try { await navigator.share({ title: it.name, text, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
     try { await navigator.clipboard.writeText(`${text}\n${url}`); toast('Link copied', 'ok'); } catch (e) { toast(url); }
   };
@@ -465,7 +477,7 @@ function authForm(mode, title, done) {
           const body = { email: $('#a-e', root).value, password: $('#a-p', root).value };
           if (mode === 'register') { body.name = $('#a-n', root).value; body.phone = $('#a-ph', root).value; body.country = R.cc; }
           const r = await api(mode === 'login' ? '/api/auth/login' : '/api/auth/register', { method: 'POST', body });
-          setSession(r.token, r.user); toast(mode === 'login' ? `Welcome back, ${r.user.name}` : `Welcome to Find Help, ${r.user.name}!`, 'ok');
+          setSession(r.token, r.user); toast(mode === 'login' ? `Welcome back, ${r.user.name}` : `Welcome to ${appName()}, ${r.user.name}!`, 'ok');
           done();
         } catch (ex) { btn.disabled = false; err.hidden = false; err.textContent = ex.message; }
       };
@@ -494,7 +506,9 @@ function tzOptions(sel) {
 }
 const EMPTY_HOURS = () => Object.fromEntries(DAYS.map((d) => [d, d === 'sun' ? [] : [['09:00', '21:00']]]));
 async function viewAdd(editId, claimId) {
-  if (!signedIn()) { authPage('Sign in to list your business', () => render(), 'register'); return; }
+  if (!signedIn()) { authPage('Sign in to list your business', () => render(), S().features.signups ? 'register' : 'login'); return; }
+  if (!editId && !S().features.listings && !isAdminUser()) { view.innerHTML = `<div class="wrap"><div class="empty"><span class="big">⏸</span><b>Adding new listings is paused</b><p>Please check back soon.</p><a class="btn" href="#/">Explore</a></div></div>`; return; }
+  const maxPhotos = S().limits.maxPhotos || 6;
   let W;
   if (editId) {
     view.innerHTML = `<div class="wrap">${skeleton(3)}</div>`;
@@ -532,7 +546,7 @@ async function viewAdd(editId, claimId) {
         <div class="field"><label for="w-phone">Phone number</label><input class="inp" id="w-phone" type="tel" inputmode="tel" value="${esc(W.phone)}" placeholder="${esc(phoneHint(W.country))}"><small>${W.country ? `${countryProfile(W.country).flag} Local ${esc(countryName(W.country))} numbers work. For other countries start with + and the country code.` : 'Start with + and the country code, e.g. +44 7400 123456.'}</small></div>
         <div class="field"><div class="row" style="justify-content:space-between"><label style="margin:0;font-weight:700;font-size:13px;color:var(--ink2)">WhatsApp is the same number</label><button class="switch ${W.sameWa ? 'on' : ''}" id="w-same" role="switch" aria-checked="${W.sameWa}" aria-label="WhatsApp is the same number" style="flex:none"></button></div>
           <input class="inp" id="w-wa" type="tel" inputmode="tel" value="${esc(W.whatsapp)}" placeholder="WhatsApp number, e.g. ${esc(phoneHint(W.country))}" style="margin-top:8px" ${W.sameWa ? 'hidden' : ''}></div>
-        <div class="field"><label for="w-desc">What do you offer? <span class="muted">(optional)</span></label><textarea class="inp" id="w-desc" maxlength="600" placeholder="Services, specialities, brands, experience…">${esc(W.description)}</textarea></div>
+        <div class="field"><label for="w-desc">What do you offer? <span class="muted">(optional)</span></label>${cfg.ai.write ? '<button class="btn sm" data-w="aiwrite" type="button" style="margin-bottom:8px">✨ Write it for me with AI</button>' : ''}<textarea class="inp" id="w-desc" maxlength="600" placeholder="Services, specialities, brands, experience…">${esc(W.description)}</textarea></div>
         <div class="field"><label>Price range <span class="muted">(optional)</span></label><div class="chips">${['Not set', ...priceLabels().slice(1)].map((l, i) => `<button class="chip ${W.price_level === i ? 'on' : ''}" data-price="${i}">${l}</button>`).join('')}</div></div>
         <div class="field"><label for="w-web">Website or Facebook page <span class="muted">(optional)</span></label><input class="inp" id="w-web" type="url" inputmode="url" value="${esc(W.website)}" placeholder="https://"></div>`;
     } else if (W.step === 3) {
@@ -550,14 +564,14 @@ async function viewAdd(editId, claimId) {
           <button class="btn sm" data-w="copy" style="margin-top:10px">Copy ${DAYNAME[weekOrder()[0]]}'s hours to all open days</button></div>` : ''}
         ${W.hoursMode === 'custom' ? `<div class="field" style="margin-top:14px"><label for="w-tz">Time zone of your business</label><select class="inp" id="w-tz">${tzOptions(W.tz)}</select><small>Customers anywhere see if you're open in your local time.</small></div>` : ''}`;
     } else if (W.step === 5) {
-      body = `<h1>Photos</h1><p>Listings with photos get far more calls. Add up to 6: your shop front, work you've done, your team.</p>
+      body = `<h1>Photos</h1><p>Listings with photos get far more calls. Add up to ${maxPhotos}: your shop front, work you've done, your team.</p>
         <div class="photos" id="w-ph">${W.photos.map((p, i) => `<div class="p"><img src="${esc(photoUrl(p))}" alt=""><button data-del="${i}" aria-label="Remove photo">✕</button></div>`).join('')}
-        ${W.photos.length < 6 ? '<label class="p" for="w-file"><span style="font-size:28px">📷</span>Add photo</label>' : ''}</div>
+        ${W.photos.length < maxPhotos ? '<label class="p" for="w-file"><span style="font-size:28px">📷</span>Add photo</label>' : ''}</div>
         <input type="file" id="w-file" accept="image/*" multiple hidden>`;
     } else {
       const c = CAT[W.category];
       body = `<h1>Check and ${W.editId ? 'save' : 'publish'}</h1><p>Make sure everything is right.</p>
-        <div class="card"><div class="ph">${W.photos[0] ? `<img src="${esc(photoUrl(W.photos[0]))}" alt="">` : c.icon}</div><div class="bd"><h3>${esc(W.name)}</h3><div class="meta"><b>${esc(catName(W.category))}</b><span>${W.kind === 'worker' ? `Comes to you · ${rangeText(W.service_km)}` : 'Shop / place'}</span></div><div class="meta"><span>📞 ${esc(formatPhone(normalizePhone(W.phone, W.country) || W.phone))}</span></div></div></div>
+        <div class="card"><div class="ph">${W.photos[0] ? `<img src="${esc(photoUrl(W.photos[0]))}" alt="">` : catIcon(W.category)}</div><div class="bd"><h3>${esc(W.name)}</h3><div class="meta"><b>${esc(catName(W.category))}</b><span>${W.kind === 'worker' ? `Comes to you · ${rangeText(W.service_km)}` : 'Shop / place'}</span></div><div class="meta"><span>📞 ${esc(formatPhone(normalizePhone(W.phone, W.country) || W.phone))}</span></div></div></div>
         <div class="box review-sum"><div class="info"><span class="k">📍</span><span>${esc(W.address || 'Pin on map')}</span></div><div class="info"><span class="k">🕘</span><span>${W.hoursMode === 'always' ? 'Open 24/7' : W.hoursMode === 'none' ? 'Hours not shown' : `Custom hours${W.tz ? ` · ${esc(W.tz.replace(/_/g, ' '))}` : ''}`}</span></div>${W.country ? `<div class="info"><span class="k">${countryProfile(W.country).flag}</span><span>${esc(countryName(W.country))}</span></div>` : ''}<div class="info"><span class="k">🖼️</span><span>${W.photos.length} photo${W.photos.length === 1 ? '' : 's'}</span></div></div>
         ${W.editId ? `<div class="field"><div class="row" style="justify-content:space-between"><span><b>Show in search</b><br><small class="muted">Pause to hide your listing for a while.</small></span><button class="switch ${W.status !== 'paused' ? 'on' : ''}" id="w-live" role="switch" style="flex:none" aria-label="Show in search"></button></div></div>` : ''}
         <p class="muted" style="font-size:13px">By publishing you confirm the details are true and you're allowed to list this business.</p>`;
@@ -568,10 +582,10 @@ async function viewAdd(editId, claimId) {
 
   const drawCats = () => {
     const s = ($('#w-cs')?.value || '').trim().toLowerCase();
-    let list = CATEGORIES;
+    let list = visibleCats();
     if (W.kind === 'worker') list = [...list.filter((c) => c.mobile), ...list.filter((c) => !c.mobile)];
     if (s) list = findCats(s);
-    $('#w-cats').innerHTML = list.map((c) => `<button data-cat="${c.id}" class="${W.category === c.id ? 'on' : ''}"><span class="ic">${c.icon}</span>${esc(catName(c.id))}</button>`).join('') || '<p class="muted">No category matches. Try another word.</p>';
+    $('#w-cats').innerHTML = list.map((c) => `<button data-cat="${c.id}" class="${W.category === c.id ? 'on' : ''}"><span class="ic">${catIcon(c.id)}</span>${esc(catName(c.id))}</button>`).join('') || '<p class="muted">No category matches. Try another word.</p>';
   };
 
   const bindStep = () => {
@@ -587,6 +601,12 @@ async function viewAdd(editId, claimId) {
       if (w === 'exit') { if (W.editId) location.hash = '#/p/' + W.editId; else { location.hash = '#/'; } return; }
       if (w === 'prev') { collect(); W.step--; save(); draw(); window.scrollTo(0, 0); return; }
       if (w === 'gps') { t.innerHTML = '<span class="spin"></span>'; try { const p = await locate(); pin.moveTo(p, 18); } catch (ex) { toast(ex.message, 'bad'); } t.innerHTML = `${ICON.gps} My location`; return; }
+      if (w === 'aiwrite') {
+        collect(); t.disabled = true; t.innerHTML = '<span class="spin"></span> Writing…';
+        try { const r = await api('/api/ai/describe', { method: 'POST', body: { name: W.name, category: W.category, kind: W.kind, notes: W.description } }); if (r.text) { $('#w-desc').value = r.text; W.description = r.text; save(); toast('Check the text and edit anything that is not right', 'ok'); } }
+        catch (ex) { toast(ex.message, 'bad'); }
+        t.disabled = false; t.textContent = '✨ Write it for me with AI'; return;
+      }
       if (w === 'copy') { collect(); const m = W.hours[weekOrder()[0]]?.[0] || ['09:00', '21:00']; for (const d of DAYS) if ((W.hours[d] || []).length) W.hours[d] = [[m[0], m[1]]]; save(); draw(); return; }
       if (w === 'next') {
         collect(); const m = validate(); if (m) { err(m); return; }
@@ -625,7 +645,7 @@ async function viewAdd(editId, claimId) {
     if (W.step === 4) { $$('input[type=time]').forEach((i) => i.addEventListener('change', () => { collect(); save(); })); const tz = $('#w-tz'); if (tz) tz.onchange = () => { W.tz = tz.value; save(); }; }
     if (W.step === 5) {
       $('#w-file').onchange = async (e) => {
-        const files = [...e.target.files].slice(0, 6 - W.photos.length); e.target.value = '';
+        const files = [...e.target.files].slice(0, maxPhotos - W.photos.length); e.target.value = '';
         for (const f of files) {
           const box = document.createElement('div'); box.className = 'p'; box.innerHTML = '<div class="prog"><span class="spin"></span></div>';
           $('#w-ph').insertBefore(box, $('#w-ph label'));
@@ -683,13 +703,13 @@ async function viewAdd(editId, claimId) {
 
 // ---------------- account ----------------
 async function viewMe() {
-  if (!signedIn()) { authPage('Sign in to Find Help', () => render()); return; }
+  if (!signedIn()) { authPage(`Sign in to ${appName()}`, () => render()); return; }
   const u = session.user;
   view.innerHTML = `<div class="wrap" style="max-width:760px">
     <div class="me-head"><span class="avatar">${esc(u.name[0] || '?').toUpperCase()}</span><div style="flex:1;min-width:0"><h1 style="font-size:20px">${esc(u.name)}</h1><small class="muted">${esc(u.email)}</small></div><button class="btn sm" data-edit>Edit</button></div>
     <div class="section"><h2>My listings</h2><a href="#/add">+ Add</a></div>
     <div class="list mine" id="mine">${skeleton(2)}</div>
-    <div class="box menu" style="margin-top:18px"><a href="#/saved">🔖 Saved places</a><button data-country>${R.cc ? R.flag : '🌍'} Country & units <small class="muted">${R.cc ? esc(R.name) : 'Not set'} · ${useMiles() ? 'miles' : 'km'}</small></button><a href="#/about">ℹ️ About Find Help</a><a href="#/privacy">🔒 Privacy policy</a><a href="#/terms">📄 Terms of use</a><button data-out>↩ Sign out</button><button data-del style="color:var(--danger)">🗑 Delete my account</button></div></div>`;
+    <div class="box menu" style="margin-top:18px"><a href="#/saved">🔖 Saved places</a><button data-country>${R.cc ? R.flag : '🌍'} Country & units <small class="muted">${R.cc ? esc(R.name) : 'Not set'} · ${useMiles() ? 'miles' : 'km'}</small></button>${isAdminUser() ? '<a href="#/admin" style="color:var(--brand-d);font-weight:800">🛠 Admin panel</a>' : ''}<a href="#/about">ℹ️ About ${esc(appName())}</a><a href="#/privacy">🔒 Privacy policy</a><a href="#/terms">📄 Terms of use</a><button data-out>↩ Sign out</button><button data-del style="color:var(--danger)">🗑 Delete my account</button></div></div>`;
   $('[data-country]').onclick = () => countrySheet();
   $('[data-out]').onclick = async () => { try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { /* signing out locally anyway */ } setSession(null, null); toast('Signed out'); render(); };
   $('[data-del]').onclick = () => sheet(`<h2>Delete your account?</h2><p class="muted">Your account, listings and reviews will be permanently deleted.</p><button class="btn wide" style="color:#fff;background:var(--danger);border:0" data-a="yes">Delete everything</button>`, {
@@ -703,7 +723,7 @@ async function viewMe() {
   try {
     const { results } = await api('/api/businesses/mine');
     remember(results);
-    $('#mine').innerHTML = results.length ? results.map((b) => `<div class="card"><a class="ph" href="#/p/${b.id}">${b.photos[0] ? `<img src="${esc(photoUrl(b.photos[0]))}" alt="">` : CAT[b.category]?.icon || '📍'}</a>
+    $('#mine').innerHTML = results.length ? results.map((b) => `<div class="card"><a class="ph" href="#/p/${b.id}">${b.photos[0] ? `<img src="${esc(photoUrl(b.photos[0]))}" alt="">` : catIcon(b.category)}</a>
       <div class="bd"><a href="#/p/${b.id}"><h3>${esc(b.name)}</h3></a><div class="meta"><b>${esc(catName(b.category))}</b><span class="${b.status === 'active' ? 'open' : 'closed'}">${b.status === 'active' ? '● Live' : b.status === 'paused' ? '● Paused' : '● Under review'}</span>${starText(b.rating, b.reviews)}</div>
       <div class="acts"><a href="#/edit/${b.id}">✏️ Edit</a>${b.status !== 'hidden' ? `<a href="#" data-toggle="${b.id}" data-st="${b.status}">${b.status === 'active' ? '⏸ Pause' : '▶ Go live'}</a>` : ''}<a href="#" data-rm="${b.id}" style="background:#fdecec;color:var(--danger)">🗑</a></div></div></div>`).join('')
       : `<div class="empty"><span class="big">🏪</span><b>No listings yet</b><p>Add your shop or service so people nearby can find you.</p><a class="btn primary" href="#/add">+ List your business</a></div>`;
@@ -725,16 +745,56 @@ function viewSaved() {
 
 function viewPage(which) {
   const P = {
-    about: `<h1>About Find Help</h1><p>Find Help helps you find anything around you, in any country: electricians, plumbers, mechanics, hotels, car washes, clinics, tutors and much more.</p><p>It adapts to the country you're in: local names for services, your currency, kilometres or miles, the 12- or 24-hour clock and local phone numbers.</p><p>Shop owners and skilled workers can list themselves free with their exact location, phone and WhatsApp, so customers nearby can reach them directly.</p><p>Places marked <b>Map listing</b> come from <a href="https://www.openstreetmap.org" target="_blank" rel="noopener" style="color:var(--brand)">OpenStreetMap</a> contributors. Places marked <b>On Find Help</b> were added by their owners.</p><p>Made by Resilience Technologies Labs.</p>`,
-    privacy: `<h1>Privacy policy</h1><p>We keep only what is needed to run Find Help.</p><h2>What we store</h2><ul><li>Your account: name, email, an encrypted password and optional phone number.</li><li>Listings you publish: the details, location and photos you add are public.</li><li>Reviews you write are public with your name.</li></ul><h2>Your location</h2><p>Your location is used on your device to show nearby places. It is sent to our server only to search nearby and is not stored with your account.</p><h2>Your choices</h2><p>You can edit or delete your listings anytime, and delete your account (and everything in it) from the Account page.</p><h2>Contact</h2><p>Email us at shahnawaz@sustainablesolution360.com.</p>`,
+    about: `<h1>About Nearby</h1><p>Nearby helps you find anything around you, in any country: electricians, plumbers, mechanics, hotels, car washes, clinics, tutors and much more.</p><p>It adapts to the country you're in: local names for services, your currency, kilometres or miles, the 12- or 24-hour clock and local phone numbers.</p><p>Shop owners and skilled workers can list themselves free with their exact location, phone and WhatsApp, so customers nearby can reach them directly.</p><p>Places marked <b>Map listing</b> come from <a href="https://www.openstreetmap.org" target="_blank" rel="noopener" style="color:var(--brand)">OpenStreetMap</a> contributors. Places marked <b>On Nearby</b> were added by their owners.</p><p>Made by Resilience Technologies Labs.</p>`,
+    privacy: `<h1>Privacy policy</h1><p>We keep only what is needed to run Nearby.</p><h2>What we store</h2><ul><li>Your account: name, email, an encrypted password and optional phone number.</li><li>Listings you publish: the details, location and photos you add are public.</li><li>Reviews you write are public with your name.</li></ul><h2>Your location</h2><p>Your location is used on your device to show nearby places. It is sent to our server only to search nearby and is not stored with your account.</p><h2>Your choices</h2><p>You can edit or delete your listings anytime, and delete your account (and everything in it) from the Account page.</p><h2>Contact</h2><p>Email us at shahnawaz@sustainablesolution360.com.</p>`,
     terms: `<h1>Terms of use</h1><ul><li>List only real businesses or services that you own or are allowed to represent.</li><li>Keep details true: name, phone, location and hours.</li><li>No offensive, misleading or illegal listings or reviews. We remove listings that are reported and found to break these rules.</li><li>Deals happen directly between customers and businesses. Check prices, licences and quality before you hire or buy.</li><li>Follow the laws of the country where your business operates, including any licence your trade needs.</li></ul>`,
   };
-  view.innerHTML = `<div class="wrap page" style="max-width:720px"><div class="pagehead"><button class="back" data-back aria-label="Back">${ICON.back}</button><h1></h1></div>${P[which]}</div>`;
+  const custom = S().pages?.[which];
+  view.innerHTML = `<div class="wrap page" style="max-width:720px"><div class="pagehead"><button class="back" data-back aria-label="Back">${ICON.back}</button><h1></h1></div>${custom ? miniMarkdown(custom) : P[which].replace(/Nearby/g, esc(appName())).replace('shahnawaz@sustainablesolution360.com', esc(S().contactEmail || 'shahnawaz@sustainablesolution360.com'))}</div>`;
   $('[data-back]').onclick = goBack;
 }
 
+/** Safe tiny markdown for admin-written pages: # headings, - lists, **bold**, [text](https://link), paragraphs. */
+function miniMarkdown(md) {
+  const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+|mailto:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener" style="color:var(--brand)">$1</a>');
+  const out = []; let list = false;
+  for (const raw of String(md).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (/^[-*] /.test(line)) { if (!list) { out.push('<ul>'); list = true; } out.push(`<li>${inline(line.slice(2))}</li>`); continue; }
+    if (list) { out.push('</ul>'); list = false; }
+    if (!line) continue;
+    const h = /^(#{1,3}) (.+)/.exec(line);
+    out.push(h ? `<h${h[1].length === 1 ? 1 : 2}>${inline(h[2])}</h${h[1].length === 1 ? 1 : 2}>` : `<p>${inline(line)}</p>`);
+  }
+  if (list) out.push('</ul>');
+  return out.join('');
+}
+
+// AI helper: describe the problem, get the right categories.
+function aiSheet() {
+  const el = sheet(`<h2>✨ What do you need?</h2><p class="muted">Describe it in your own words, in any language.</p>
+    <div class="field"><textarea class="inp" id="ai-q" maxlength="400" placeholder="e.g. Water is leaking under my kitchen sink and I need someone tonight"></textarea></div>
+    <button class="btn primary wide" data-a="ask">Find help</button><div class="aires" id="ai-r"></div>`, {
+    onAction: async (a, b) => {
+      if (a === 'ask') {
+        const q = $('#ai-q', el).value.trim(); if (q.length < 3) { $('#ai-q', el).focus(); return; }
+        b.disabled = true; b.innerHTML = '<span class="spin" style="border-color:rgba(255,255,255,.3);border-top-color:#fff"></span> Thinking…';
+        try {
+          const r = await api('/api/ai/search', { method: 'POST', body: { q, country: R.cc, lang } });
+          const qs = `${r.openNow ? 'open=1&' : ''}${r.comesToYou ? 'worker=1' : ''}`.replace(/&$/, '');
+          $('#ai-r', el).innerHTML = (r.reply ? `<div class="reply">${esc(r.reply)}</div>` : '') + (r.categories.length ? `<div class="cats">${r.categories.map((id) => `<a class="cat" href="#/c/${id}${qs ? '?' + qs : ''}" data-a="go"><span class="ic">${catIcon(id)}</span>${esc(catName(id))}</a>`).join('')}</div>` : `<p class="muted">Try the search box with a simple word${r.search ? `, like <a href="#/s/${encodeURIComponent(r.search)}" data-a="go" style="color:var(--brand)">${esc(r.search)}</a>` : ''}.</p>`);
+        } catch (e) { $('#ai-r', el).innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+        b.disabled = false; b.textContent = 'Find help';
+      }
+      if (a === 'go') { sheetGuard = false; closeSheet(true); }
+    },
+  });
+}
+
 // ---------------- router ----------------
+let renderSeq = 0;
 function render() {
+  renderSeq++;
   cleanup.forEach((f) => { try { f(); } catch (e) { /* ignore */ } }); cleanup = [];
   view.onclick = null;
   const h = location.hash.replace(/^#/, '') || '/';
@@ -744,8 +804,10 @@ function render() {
   $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === nav));
   window.scrollTo(0, 0);
   try {
+    if (parts[0] === 'admin') { viewAdmin({ view, esc, toast, sheet, closeSheet, api, session, render, authPage, setConfig, cfg, catName, ICON }); document.title = `Admin · ${appName()}`; return; }
+    if (S().maintenance.on && !isAdminUser() && parts[0] !== 'me') { view.innerHTML = `<div class="wrap"><div class="empty" style="margin-top:40px"><span class="big">🛠️</span><b>We'll be right back</b><p>${esc(S().maintenance.text)}</p></div></div>`; return; }
     if (!parts[0]) viewHome();
-    else if (parts[0] === 'c') viewResults({ cat: parts[1] });
+    else if (parts[0] === 'c') viewResults({ cat: parts[1], params });
     else if (parts[0] === 's') viewResults({ q: decodeURIComponent(parts.slice(1).join('/')) });
     else if (parts[0] === 'map') viewMap();
     else if (parts[0] === 'p') viewDetail(parts[1]);
@@ -757,7 +819,7 @@ function render() {
     else if (['about', 'privacy', 'terms'].includes(parts[0])) viewPage(parts[0]);
     else location.hash = '#/';
   } catch (e) { console.error(e); view.innerHTML = `<div class="wrap"><div class="empty"><b>Something went wrong</b><p>${esc(e.message)}</p><a class="btn" href="#/">Home</a></div></div>`; }
-  document.title = 'Find Help: find anything near you';
+  document.title = `${appName()}: ${S().tagline || 'find anything near you'}`;
 }
 
 window.addEventListener('hashchange', () => { navCount++; render(); });
@@ -766,14 +828,15 @@ $('#locbtn').onclick = () => locationSheet(false);
 // and finally from the real location once the user shares or picks it.
 if (!prefs.country) setCountry(localeCountry(), 'guess');
 if (!prefs.countrySource || prefs.countrySource === 'guess') {
-  const base = (window.FH_PUBLIC_URL || (location.protocol === 'https:' ? location.origin : '')).replace(/\/$/, '');
+  const base = (window.NB_PUBLIC_URL || (location.protocol === 'https:' ? location.origin : '')).replace(/\/$/, '');
   if (base) fetch(base + '/api/where', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : {})).then((j) => { if (j.country && (!prefs.countrySource || prefs.countrySource === 'guess') && setCountry(j.country, 'guess')) render(); }).catch(() => {});
 }
 updateLocLabel();
-if (!API) console.warn('FH_API not set: build with API_URL to connect to the server.');
-window.FH = { CATEGORIES, loc, setLoc, render, items, session, api, ApiError, pickArea: () => locationSheet(false), setCountry, get country() { return R; }, prefs };
+loadConfig(() => { if (!location.hash.startsWith('#/admin') && !location.hash.startsWith('#/add') && !location.hash.startsWith('#/edit')) render(); });
+if (!API) console.warn('NB_API not set: build with API_URL to connect to the server.');
+window.NB = { cfg, CATEGORIES, loc, setLoc, render, items, session, api, ApiError, pickArea: () => locationSheet(false), setCountry, get country() { return R; }, prefs };
 render();
-if (!hasLoc()) {
+if (!hasLoc() && !location.hash.startsWith('#/admin')) {
   if (navigator.permissions) navigator.permissions.query({ name: 'geolocation' }).then((p) => { if (p.state === 'granted') useGps().then(render).catch(() => locationSheet(true)); else locationSheet(true); }).catch(() => locationSheet(true));
   else locationSheet(true);
 } else if (loc.auto) useGps().then(() => { /* refreshed silently */ }).catch(() => {});
