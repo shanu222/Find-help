@@ -120,7 +120,7 @@ fun NearbyRoot(deepLink: String?) {
 
     if (config.maintenance && user?.isAdmin != true) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {
-            EmptyState("🛠️", "We'll be right back", config.maintenanceText, "Try again") { AppState.loadConfig() }
+            EmptyState("🛠️", "We'll be right back", config.maintenanceText, "Try again", { AppState.loadConfig() })
         }
         return
     }

@@ -73,6 +73,7 @@ suspend fun googleIdToken(ctx: Context): String? {
     } catch (e: GetCredentialCancellationException) { null }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun AuthScreen(nav: NavHostController, title: String, onDone: (() -> Unit)? = null) {
     val ctx = LocalContext.current; val scope = rememberCoroutineScope()

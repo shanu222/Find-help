@@ -134,7 +134,7 @@ fun RequestsScreen(nav: NavHostController, tab0: String) {
                 }
             }
         }
-        if (tab == 0) ExtendedFloatingActionButton({ composing = true }, Modifier.align(Alignment.BottomEnd).padding(20.dp), icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("Post a job") })
+        if (tab == 0) ExtendedFloatingActionButton(onClick = { composing = true }, modifier = Modifier.align(Alignment.BottomEnd).padding(20.dp), icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("Post a job") })
     }
     replyTo?.let { r -> ReplyDialog(r, { replyTo = null }) { msg, price ->
         scope.launch { runCatching { Repo.reply(r.id, r.businessId ?: "", msg, price) }.onSuccess { AppState.toast("Reply sent ✓"); replyTo = null; reload++ }.onFailure { AppState.toast(it.message ?: "") } } } }
