@@ -19,6 +19,9 @@ export const config = {
   mailFrom: env.MAIL_FROM || '',
   mailReplyTo: env.MAIL_REPLY_TO || '',
   resendUrl: env.RESEND_URL || 'https://api.resend.com/emails',
+  googleKeysUrl: env.GOOGLE_KEYS_URL || 'https://www.googleapis.com/oauth2/v3/certs',
+  // OAuth client IDs whose Google ID tokens are accepted (the web client ID used by the Android app)
+  googleClientIds: (env.GOOGLE_CLIENT_IDS || '202186714147-evkfc235tcp5onkbkcecrpfq8clbddrs.apps.googleusercontent.com').split(',').map((x) => x.trim()).filter(Boolean),
   firebaseKeysUrl: env.FIREBASE_KEYS_URL || 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com',
   trustProxy: env.TRUST_PROXY !== 'false',
   publicApiUrl: (env.PUBLIC_API_URL || '').replace(/\/+$/, ''),

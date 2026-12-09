@@ -14,7 +14,7 @@ import { getSettings, saveSettings, resetSettings, encrypt } from './store.js';
 import { PROVIDERS, callAI, callOne, aiAvailable, parseJson } from './ai.js';
 import { CATEGORIES } from '../shared/categories.js';
 import { sendMail, codeEmail, mailEnabled } from './mail.js';
-import { verifyFirebaseToken } from './firebase.js';
+import { verifyFirebaseToken, verifyGoogleIdToken } from './firebase.js';
 
 const scrypt = promisify(crypto.scrypt);
 const q = (...a) => db.pool.query(...a);
@@ -295,7 +295,7 @@ async function route(req, res, url) {
     if (!S.features.googleSignIn) throw new HttpError(403, 'closed', 'Google sign-in is turned off.');
     if (limited('g:' + ip, 60, 3600000)) throw new HttpError(429, 'rate_limited', 'Too many sign-in attempts. Try again later.');
     const b = await readJson(req);
-    const g = await verifyFirebaseToken(b.idToken, S.firebase.projectId);
+    const g = b.googleIdToken ? await verifyGoogleIdToken(b.googleIdToken, config.googleClientIds) : await verifyFirebaseToken(b.idToken, S.firebase.projectId);
     let { rows } = await q('SELECT * FROM users WHERE google_uid = $1', [g.uid]);
     let user = rows[0];
     if (!user && g.emailVerified) { ({ rows } = await q('SELECT * FROM users WHERE email = $1', [g.email])); user = rows[0]; }

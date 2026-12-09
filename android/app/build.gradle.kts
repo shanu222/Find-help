@@ -86,6 +86,7 @@ dependencies {
     implementation(libs.play.location)
     implementation(libs.datastore)
     implementation(libs.splashscreen)
+    implementation(libs.exifinterface)
     implementation(libs.libphonenumber)
     implementation(libs.credentials)
     implementation(libs.credentials.play)

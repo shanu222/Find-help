@@ -35,7 +35,7 @@ const mock = http.createServer((req, res) => {
 });
 await new Promise((r) => mock.listen(0, r));
 const mp = mock.address().port;
-Object.assign(process.env, { DATABASE_URL: BASE.replace(/\/[^/]*$/, '/nearby_test'), TOKEN_PEPPER: 'test-pepper-0123456789-abcdefgh', ALLOWED_ORIGINS: 'https://nearby.example.com', ADMIN_KEY: 'admin-secret-key', OVERPASS_URL: `http://127.0.0.1:${mp}/busy-interpreter,http://127.0.0.1:${mp}/interpreter`, NOMINATIM_URL: `http://127.0.0.1:${mp}`, NODE_ENV: 'test', ADMIN_EMAIL: 'Boss@Example.com', ADMIN_PASSWORD: 'Admin-pass-123', RESEND_API_KEY: 're_test_key', MAIL_FROM: 'Nearby <nearby@sustainablesolution360.com>', RESEND_URL: `http://127.0.0.1:${mp}/emails`, FIREBASE_KEYS_URL: `http://127.0.0.1:${mp}/jwk` });
+Object.assign(process.env, { DATABASE_URL: BASE.replace(/\/[^/]*$/, '/nearby_test'), TOKEN_PEPPER: 'test-pepper-0123456789-abcdefgh', ALLOWED_ORIGINS: 'https://nearby.example.com', ADMIN_KEY: 'admin-secret-key', OVERPASS_URL: `http://127.0.0.1:${mp}/busy-interpreter,http://127.0.0.1:${mp}/interpreter`, NOMINATIM_URL: `http://127.0.0.1:${mp}`, NODE_ENV: 'test', ADMIN_EMAIL: 'Boss@Example.com', ADMIN_PASSWORD: 'Admin-pass-123', RESEND_API_KEY: 're_test_key', MAIL_FROM: 'Nearby <nearby@sustainablesolution360.com>', RESEND_URL: `http://127.0.0.1:${mp}/emails`, FIREBASE_KEYS_URL: `http://127.0.0.1:${mp}/jwk`, GOOGLE_KEYS_URL: `http://127.0.0.1:${mp}/jwk`, GOOGLE_CLIENT_IDS: 'web-client.apps.googleusercontent.com' });
 const db = await import('../server/db.js'); const { createServer, ensureAdmin } = await import('../server/index.js');
 db.connect(); await db.migrate(); await db.migrate(); await ensureAdmin(); await ensureAdmin();
 const server = createServer(); await new Promise((r) => server.listen(0, r));
@@ -288,6 +288,8 @@ r = await api('/api/auth/google', { method: 'POST', body: { idToken: googleToken
 const { privateKey: evil } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 r = await api('/api/auth/google', { method: 'POST', body: { idToken: googleToken({}, { key: evil }) } }); ok(r.status === 401, 'forged signature rejected');
 r = await api('/api/auth/google', { method: 'POST', body: { idToken: 'not.a.token' } }); ok(r.status === 401, 'garbage token rejected');
+r = await api('/api/auth/google', { method: 'POST', body: { googleIdToken: googleToken({ iss: 'https://accounts.google.com', aud: 'web-client.apps.googleusercontent.com', sub: '1098765', email: 'zara@gmail.com' }) } }); ok(r.status === 200 && r.body.user.email === 'zara@gmail.com', 'Android Google sign-in (Google ID token) reaches the same account');
+r = await api('/api/auth/google', { method: 'POST', body: { googleIdToken: googleToken({ iss: 'https://accounts.google.com', aud: 'someone-else.apps.googleusercontent.com' }) } }); ok(r.status === 401, 'Google ID token for another app rejected');
 r = await api('/api/auth/login', { method: 'POST', body: { email: 'zara@gmail.com', password: '' } }); ok(r.status === 401, 'Google-only account has no password login');
 
 // delete
