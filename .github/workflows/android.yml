@@ -10,6 +10,9 @@ concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -53,3 +56,14 @@ jobs:
           name: nearby-android
           path: android/out
           retention-days: 30
+      - name: Publish a GitHub Release (download page for the APK and AAB)
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED: ${{ env.KEYSTORE_FILE != '' }}
+        run: |
+          cd out
+          files="nearby-debug.apk"
+          if [ "$SIGNED" = "true" ]; then files="nearby-release.apk nearby-release.aab nearby-debug.apk"; note="Signed with the upload key: install nearby-release.apk on phones, upload nearby-release.aab to Google Play."; else note="Not signed for Play yet (signing secrets missing). nearby-debug.apk installs on any phone for testing."; fi
+          gh release create "android-v${{ github.run_number }}" $files --repo "${{ github.repository }}" --target "${{ github.sha }}" \
+            --title "Nearby Android ${{ github.run_number }}" --notes "$note"
