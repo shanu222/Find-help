@@ -26,10 +26,12 @@ object Repo {
         val qs = buildString { append("lat=$lat&lng=$lng&radius=$radiusKm"); if (cat != null) append("&cat=${enc(cat)}"); if (q.isNotBlank()) append("&q=${enc(q)}") }
         val own = async { Api.get("/api/nearby?$qs").arr("results").objects().map { Place.from(it) } }
         val pub = async {
-            if (!withMap || q.isNotBlank() || !AppState.config.value.feature("mapListings")) emptyList() else runCatching {
-                val j = Api.get("/api/places?lat=$lat&lng=$lng&lang=${AppState.lang()}" + (cat?.let { "&cat=${enc(it)}&radius=${minOf(radiusKm, 8.0)}" } ?: ""))
-                mapBusy = j.bool("unavailable"); j.arr("results").objects().map { Place.from(it) }
-            }.getOrDefault(emptyList())
+            if (!withMap || q.isNotBlank() || !AppState.config.value.feature("mapListings")) emptyList() else {
+                val url = "/api/places?lat=$lat&lng=$lng&lang=${AppState.lang()}" + (cat?.let { "&cat=${enc(it)}&radius=${minOf(radiusKm, 8.0)}" } ?: "")
+                val j = runCatching { Api.get(url, slow = true) }.recoverCatching { kotlinx.coroutines.delay(1500); Api.get(url, slow = true) }.getOrNull()
+                mapBusy = j == null || j.bool("unavailable")
+                j?.arr("results")?.objects()?.map { Place.from(it).let { p -> p.copy(distance = p.distance ?: distanceKm(lat, lng, p.lat, p.lng)) } } ?: emptyList()
+            }
         }
         val mine = own.await(); val osm = pub.await()
         val out = mine.toMutableList()

@@ -22,6 +22,9 @@ jobs:
           tag=$(gh release list --repo "${{ github.repository }}" --limit 20 --json tagName -q '[.[] | select(.tagName | startswith("android-v"))][0].tagName')
           echo "TAG=$tag" >> $GITHUB_ENV
           gh release download "$tag" --repo "${{ github.repository }}" -p nearby-debug.apk -D apk
+      - name: Check the live server answers map searches
+        run: |
+          for i in 1 2; do curl -s -o /tmp/p.json -w "HTTP %{http_code} in %{time_total}s\n" "https://find-help-production.up.railway.app/api/places?lat=33.6938&lng=73.0551&cat=pharmacy&radius=5&lang=en"; python3 -c "import json;d=json.load(open('/tmp/p.json'));print('results',len(d.get('results',[])),'unavailable',d.get('unavailable'))" || head -c 300 /tmp/p.json; done
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

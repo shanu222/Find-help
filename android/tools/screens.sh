@@ -17,6 +17,14 @@ PY
 )
   if [ -n "$b" ]; then adb shell input tap $b; echo "tap $1 at $b"; else echo "NOT FOUND: $1"; fi
 }
+tabs() { # get back to the screen with the bottom tabs, without leaving the app
+  for i in 1 2 3 4; do
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1
+    if ! grep -q "package=\"$PKG\"" /tmp/ui.xml; then adb shell am start -n $PKG/com.resiliencetechlabs.nearby.MainActivity >/dev/null; sleep 4; continue; fi
+    grep -q 'text="Explore"' /tmp/ui.xml && return 0
+    adb shell input keyevent KEYCODE_BACK; sleep 2
+  done
+}
 adb install -r "$APK"
 adb shell pm grant $PKG android.permission.ACCESS_FINE_LOCATION; adb shell pm grant $PKG android.permission.ACCESS_COARSE_LOCATION
 (for i in $(seq 1 60); do adb emu geo fix 73.0551 33.6938 >/dev/null 2>&1; sleep 3; done) </dev/null >/dev/null 2>&1 &   # Islamabad (F-7 Markaz)
@@ -31,14 +39,11 @@ tap_text "Use my location"; shot 03-home 20
 adb shell input swipe 540 1500 540 900 400; shot 04-home-scrolled 6
 tap_text "Pharmacy"; shot 05-results 25
 adb shell input tap 400 760; shot 06-place 12
-adb shell input keyevent KEYCODE_BACK; sleep 2; adb shell input keyevent KEYCODE_BACK; sleep 2
-tap_text "Map"; shot 07-map 20
-tap_text "Explore"; sleep 3; tap_text "Not sure who to call?"; sleep 3; tap_text "Water leaking"; sleep 1
+tabs; tap_text "Map"; shot 07-map 20
+tabs; tap_text "Explore"; sleep 3; tap_text "Not sure who to call?"; sleep 3; tap_text "Water leaking"; sleep 1
 adb shell input text "My%sAC%sis%snot%scooling"; adb shell input keyevent KEYCODE_BACK; tap_text "Find help"; shot 08-ai-help 25
-adb shell input keyevent KEYCODE_BACK; sleep 2
-tap_text "Add"; shot 09-add-signin 5
-adb shell input keyevent KEYCODE_BACK; sleep 2
-tap_text "Account"; shot 10-account 5
+tabs; tap_text "Add"; shot 09-add-signin 5
+tabs; tap_text "Account"; shot 10-account 5
 adb shell "pidof $PKG" && echo "APP STILL RUNNING" || echo "APP NOT RUNNING"
 kill $GEO 2>/dev/null || true
 adb logcat -d > "$OUT/logcat.txt"

@@ -69,6 +69,8 @@ object Api {
         .writeTimeout(60, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
+    /** For calls that wait on outside map services (they can take up to a minute when busy). */
+    private val slowHttp: OkHttpClient by lazy { http.newBuilder().readTimeout(80, TimeUnit.SECONDS).callTimeout(90, TimeUnit.SECONDS).build() }
 
     fun photoUrl(u: String?): String? = when {
         u.isNullOrBlank() -> null
@@ -76,7 +78,7 @@ object Api {
         else -> u
     }
 
-    suspend fun get(path: String): JsonObject = call("GET", path, null)
+    suspend fun get(path: String, slow: Boolean = false): JsonObject = call("GET", path, null, slow)
     suspend fun post(path: String, body: JsonObject = JsonObject(emptyMap())): JsonObject = call("POST", path, body)
     suspend fun patch(path: String, body: JsonObject): JsonObject = call("PATCH", path, body)
     suspend fun delete(path: String): JsonObject = call("DELETE", path, null)
@@ -93,14 +95,14 @@ object Api {
         token?.let { header("Authorization", "Bearer $it") }
     }
 
-    private suspend fun call(method: String, path: String, body: JsonObject?): JsonObject {
+    private suspend fun call(method: String, path: String, body: JsonObject?, slow: Boolean = false): JsonObject {
         val rb = body?.toString()?.toRequestBody("application/json; charset=utf-8".toMediaType())
         val req = Request.Builder().url(base + path).method(method, rb ?: if (method == "POST") "{}".toRequestBody("application/json".toMediaType()) else null).auth().build()
-        return handle(req, path)
+        return handle(req, path, if (slow) slowHttp else http)
     }
 
-    private suspend fun handle(req: Request, path: String): JsonObject = withContext(Dispatchers.IO) {
-        val res = try { http.newCall(req).await() } catch (e: SocketTimeoutException) {
+    private suspend fun handle(req: Request, path: String, client: OkHttpClient = http): JsonObject = withContext(Dispatchers.IO) {
+        val res = try { client.newCall(req).await() } catch (e: SocketTimeoutException) {
             throw ApiException("The server is taking too long to answer. Please try again.", 0, "timeout")
         } catch (e: IOException) {
             throw ApiException("No internet connection. Check your connection and try again.", 0, "offline")
