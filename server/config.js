@@ -34,6 +34,7 @@ export const config = {
     publicUrl: (env.R2_PUBLIC_URL || '').replace(/\/+$/, ''),
   },
   // one or more Overpass servers, comma-separated; tried in order
+  overpassHedgeMs: Number(env.OVERPASS_HEDGE_MS) || 6000,
   overpassUrl: env.OVERPASS_URL || 'https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter,https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   nominatimUrl: (env.NOMINATIM_URL || 'https://nominatim.openstreetmap.org').replace(/\/+$/, ''),
   contactEmail: env.CONTACT_EMAIL || 'support@example.com',

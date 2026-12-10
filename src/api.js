@@ -11,12 +11,12 @@ export function setSession(token, user) { session.token = token; session.user = 
 
 export class ApiError extends Error { constructor(msg, status, code) { super(msg); this.status = status; this.code = code; } }
 
-export async function api(path, { method = 'GET', body, raw, signal } = {}) {
+export async function api(path, { method = 'GET', body, raw, signal, timeout } = {}) {
   if (!API) throw new ApiError('The Nearby server is not connected in this preview.', 0, 'no_api');
   let res;
   // give up after 25 s, so a sleeping or broken server shows a message instead of loading forever
   const ctl = new AbortController(); let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, raw ? 60000 : 25000);
+  const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, timeout || (raw ? 60000 : 25000));
   if (signal) { if (signal.aborted) ctl.abort(); else signal.addEventListener('abort', () => ctl.abort(), { once: true }); }
   try {
     res = await fetch(API + path, {

@@ -178,7 +178,7 @@ async function fetchNearby({ cat = null, q = '', radius = 10, osm = true, at = h
   const p = new URLSearchParams({ lat: at.lat, lng: at.lng, radius });
   if (cat) p.set('cat', cat); if (q) p.set('q', q);
   const ownP = api('/api/nearby?' + p).then((r) => r.results).catch((e) => { if (e.code === 'no_api') return []; throw e; });
-  const osmP = osm && !q ? api(`/api/places?lat=${at.lat}&lng=${at.lng}&lang=${lang}${cat ? '&cat=' + cat + '&radius=' + Math.min(radius, 8) : ''}`).then((r) => { mapBusy = !!r.unavailable; return r.results; }).catch(() => []) : Promise.resolve([]);
+  const osmP = osm && !q ? api(`/api/places?lat=${at.lat}&lng=${at.lng}&lang=${lang}${cat ? '&cat=' + cat + '&radius=' + Math.min(radius, 8) : ''}`, { timeout: 75000 }).then((r) => { mapBusy = !!r.unavailable; return r.results; }).catch(() => []) : Promise.resolve([]);
   const [own, pub] = await Promise.all([ownP, osmP]);
   const all = merge(own, pub); remember(all); return all;
 }

@@ -26,6 +26,7 @@ async function cached(key, maxAgeDays, fetcher) {
 
 async function fetchJson(url, opts = {}, ms = 25000) {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms);
+  if (opts.signal) { if (opts.signal.aborted) ctl.abort(); else opts.signal.addEventListener('abort', () => ctl.abort(), { once: true }); }
   try {
     const r = await fetch(url, { ...opts, signal: ctl.signal, headers: { 'User-Agent': UA, Accept: 'application/json', ...(opts.headers || {}) } });
     if (!r.ok) throw new Error('upstream ' + r.status);
@@ -71,21 +72,33 @@ async function overpassSlot(fn) {
   try { return await fn(); } finally { inFlight--; const next = waiting.shift(); if (next) next(); }
 }
 
-// Several public Overpass servers: if one is busy or down, the next one is tried.
+// Several public Overpass servers. The last one that answered is asked first; if it fails, the next is
+// asked straight away, and if it is merely slow, the next is asked too after a few seconds (first good answer wins).
 const OVERPASS = String(config.overpassUrl).split(',').map((u) => u.trim()).filter(Boolean);
 let preferred = 0;
-async function overpass(body) {
-  let last = null;
-  for (let i = 0; i < OVERPASS.length; i++) {
-    const n = (preferred + i) % OVERPASS.length;
-    try {
-      const j = await fetchJson(OVERPASS[n], { method: 'POST', body: 'data=' + encodeURIComponent(body), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }, 28000);
-      // a busy server can answer "200 OK" with no places and an error remark: treat that as a failure
-      if (j.remark && /error|timeout|timed out|out of memory|too busy/i.test(j.remark)) throw new Error('overpass remark: ' + j.remark.slice(0, 120));
-      preferred = n; return j;
-    } catch (e) { last = e; console.warn(`overpass ${OVERPASS[n]} failed: ${e.message}`); }
-  }
-  throw last || new Error('no overpass server');
+function overpass(body) {
+  const order = OVERPASS.map((_, i) => (preferred + i) % OVERPASS.length);
+  return new Promise((resolve, reject) => {
+    let next = 0; let pending = 0; let done = false; let last = null; const ctls = [];
+    const finishIfAllFailed = () => { if (!done && pending === 0 && next >= order.length) { done = true; reject(last || new Error('no overpass server')); } };
+    const start = () => {
+      if (done || next >= order.length) return finishIfAllFailed();
+      const n = order[next++]; pending++;
+      const ctl = new AbortController(); ctls.push(ctl);
+      let spawned = false; const spawn = () => { if (!spawned) { spawned = true; start(); } };
+      const hedge = setTimeout(spawn, config.overpassHedgeMs);
+      fetchJson(OVERPASS[n], { method: 'POST', signal: ctl.signal, body: 'data=' + encodeURIComponent(body), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }, 45000)
+        .then((j) => {
+          // a busy server can answer "200 OK" with no places and an error remark: treat that as a failure
+          if (j.remark && /error|timeout|timed out|out of memory|too busy/i.test(j.remark)) throw new Error('overpass remark: ' + j.remark.slice(0, 120));
+          if (done) return;
+          done = true; preferred = n; for (const c of ctls) if (c !== ctl) c.abort(); resolve(j);
+        })
+        .catch((e) => { last = e; if (!done) console.warn(`overpass ${OVERPASS[n]} failed: ${e.message}`); })
+        .finally(() => { clearTimeout(hedge); pending--; if (!done) { if (!spawned && next < order.length) spawn(); else finishIfAllFailed(); } });
+    };
+    start();
+  });
 }
 
 /** Nearby public places for one category (or a broad "everything" query when cat is null). */
@@ -93,22 +106,24 @@ export async function nearbyPlaces(lat, lng, cat, radiusKm) {
   const r = Math.round(Math.min(Math.max(radiusKm, 0.5), cat ? 8 : 2) * 1000);
   // round the location (~1.1 km grid) so nearby users share the cache
   const gl = Math.round(lat * 100) / 100; const gg = Math.round(lng * 100) / 100;
-  const key = `osm:v2:${cat || 'all'}:${gl}:${gg}:${r}`;
+  const key = `osm:v3:${cat || 'all'}:${gl}:${gg}:${r}`;
+  const dLat = r / 111320; const dLng = r / (111320 * Math.cos((gl * Math.PI) / 180));
+  const bb = `${(gl - dLat).toFixed(5)},${(gg - dLng).toFixed(5)},${(gl + dLat).toFixed(5)},${(gg + dLng).toFixed(5)}`;
   try {
     return await cached(key, config.osmCacheDays, async () => {
       let body;
       if (cat) {
         const c = CAT[cat]; if (!c || !c.osm.length) return [];
-        const sel = c.osm.map((t) => { const [k, v] = t.split('='); const f = v === '*' ? `["${k}"]` : `["${k}"="${v}"]`; return `nwr${f}["name"](around:${r},${gl},${gg});`; }).join('');
-        body = `[out:json][timeout:25];(${sel});out center tags 150;`;
+        const sel = c.osm.map((t) => { const [k, v] = t.split('='); const f = v === '*' ? `["${k}"]` : `["${k}"="${v}"]`; return `nwr${f}["name"](${bb});`; }).join('');
+        body = `[out:json][timeout:40];(${sel});out center tags 300;`;
       } else {
-        body = `[out:json][timeout:25];(nwr["amenity"]["name"](around:${r},${gl},${gg});nwr["shop"]["name"](around:${r},${gl},${gg});nwr["craft"]["name"](around:${r},${gl},${gg});nwr["office"]["name"](around:${r},${gl},${gg});nwr["healthcare"]["name"](around:${r},${gl},${gg});nwr["tourism"]["name"](around:${r},${gl},${gg});nwr["leisure"~"fitness_centre|sports_centre|park|playground|spa|water_park"]["name"](around:${r},${gl},${gg}););out center tags 250;`;
+        body = `[out:json][timeout:40];(nwr["amenity"]["name"](${bb});nwr["shop"]["name"](${bb});nwr["craft"]["name"](${bb});nwr["office"]["name"](${bb});nwr["healthcare"]["name"](${bb});nwr["tourism"]["name"](${bb});nwr["leisure"~"fitness_centre|sports_centre|park|playground|spa|water_park"]["name"](${bb}););out center tags 400;`;
       }
       const j = await overpassSlot(() => overpass(body));
       const seen = new Set(); const out = [];
       for (const e of j.elements || []) {
         const p = placeFromElement(e, cat);
-        if (p && !seen.has(p.id)) { seen.add(p.id); out.push(p); }
+        if (p && !seen.has(p.id) && cats.distanceKm({ lat: gl, lng: gg }, p) * 1000 <= r + 300) { seen.add(p.id); out.push(p); }
       }
       return out;
     });
