@@ -65,6 +65,13 @@ jobs:
           cd out
           files="nearby-debug.apk"
           cp nearby-release.aab nearby-release-unsigned.aab
-          if [ "$SIGNED" = "true" ]; then files="nearby-release.apk nearby-release.aab nearby-debug.apk"; note="Signed with the upload key: install nearby-release.apk on phones, upload nearby-release.aab to Google Play."; else files="nearby-debug.apk nearby-release-unsigned.aab"; note="Not signed for Play yet (signing secrets missing). nearby-debug.apk installs on any phone for testing; sign nearby-release-unsigned.aab with the upload key before uploading to Play."; fi
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          if [ "$SIGNED" != "true" ]; then
+            $BT/zipalign -f -p 4 nearby-release.apk nearby-release-unsigned.apk
+            mkdir -p ../tools-out && cp $BT/lib/apksigner.jar ../tools-out/
+            gh release view build-tools --repo "${{ github.repository }}" >/dev/null 2>&1 || gh release create build-tools --repo "${{ github.repository }}" --title "Build tools (internal)" --notes "Signing helper used by the release process." --prerelease
+            gh release upload build-tools ../tools-out/apksigner.jar --clobber --repo "${{ github.repository }}"
+          fi
+          if [ "$SIGNED" = "true" ]; then files="nearby-release.apk nearby-release.aab nearby-debug.apk"; note="Signed with the upload key: install nearby-release.apk on phones, upload nearby-release.aab to Google Play."; else files="nearby-debug.apk nearby-release-unsigned.aab nearby-release-unsigned.apk"; note="Not signed for Play yet (signing secrets missing). nearby-debug.apk installs on any phone for testing; sign nearby-release-unsigned.aab with the upload key before uploading to Play."; fi
           gh release create "android-v${{ github.run_number }}" $files --repo "${{ github.repository }}" --target "${{ github.sha }}" \
             --title "Nearby Android ${{ github.run_number }}" --notes "$note"
