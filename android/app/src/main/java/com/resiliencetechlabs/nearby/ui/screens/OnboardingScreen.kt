@@ -56,7 +56,7 @@ fun OnboardingScreen() {
     var showSheet by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun finish() = scope.launch { AppState.finishOnboarding() }
-    val locate = rememberLocate { locating = false; finish() }
+    val locate = rememberLocate { ok -> locating = false; if (ok) finish() else showSheet = true }
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().navigationBarsPadding().padding(24.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { if (i < slides.lastIndex) TextButton({ i = slides.lastIndex }) { Text("Skip") } else Spacer(Modifier.height(48.dp)) }

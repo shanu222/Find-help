@@ -165,11 +165,18 @@ object AppState {
 
     @SuppressLint("MissingPermission")
     suspend fun locateNow(): Loc {
+        val lm = ctx.getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
+        if (!androidx.core.location.LocationManagerCompat.isLocationEnabled(lm))
+            throw ApiException("Location is turned off on your phone. Turn it on, or search your area instead.")
         val client = LocationServices.getFusedLocationProviderClient(ctx)
-        val l = withTimeout(15000) {
-            client.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, CancellationTokenSource().token).await()
-                ?: client.lastLocation.await()
-        } ?: throw ApiException("Could not find your location. Turn on location or search your area.")
+        val last = runCatching { client.lastLocation.await() }.getOrNull()
+        val fresh = last?.takeIf { System.currentTimeMillis() - it.time < 10 * 60_000 }
+        val l = fresh ?: runCatching {
+            kotlinx.coroutines.withTimeoutOrNull(25_000) {
+                client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, CancellationTokenSource().token).await()
+            }
+        }.getOrNull() ?: last
+            ?: throw ApiException("Couldn't get a GPS fix. Step outside or near a window, or search your area instead.")
         setLocation(l.latitude, l.longitude, "Current location")
         scope.launch {
             runCatching { Api.get("/api/reverse?lat=${l.latitude}&lng=${l.longitude}&lang=${lang()}") }.onSuccess { r ->
