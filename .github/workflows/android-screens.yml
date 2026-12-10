@@ -1,0 +1,43 @@
+name: Android screenshots
+
+on:
+  workflow_run:
+    workflows: ["Android app"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  screens:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Latest debug APK
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          tag=$(gh release list --repo "${{ github.repository }}" --limit 20 --json tagName -q '[.[] | select(.tagName | startswith("android-v"))][0].tagName')
+          echo "TAG=$tag" >> $GITHUB_ENV
+          gh release download "$tag" --repo "${{ github.repository }}" -p nearby-debug.apk -D apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash android/tools/screens.sh apk/nearby-debug.apk screens
+      - name: Attach screenshots to the release
+        if: always()
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cd screens && zip -q ../screens.zip * && cd ..
+          gh release upload "$TAG" screens.zip --clobber --repo "${{ github.repository }}"

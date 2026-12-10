@@ -64,6 +64,7 @@ jobs:
         run: |
           cd out
           files="nearby-debug.apk"
-          if [ "$SIGNED" = "true" ]; then files="nearby-release.apk nearby-release.aab nearby-debug.apk"; note="Signed with the upload key: install nearby-release.apk on phones, upload nearby-release.aab to Google Play."; else note="Not signed for Play yet (signing secrets missing). nearby-debug.apk installs on any phone for testing."; fi
+          cp nearby-release.aab nearby-release-unsigned.aab
+          if [ "$SIGNED" = "true" ]; then files="nearby-release.apk nearby-release.aab nearby-debug.apk"; note="Signed with the upload key: install nearby-release.apk on phones, upload nearby-release.aab to Google Play."; else files="nearby-debug.apk nearby-release-unsigned.aab"; note="Not signed for Play yet (signing secrets missing). nearby-debug.apk installs on any phone for testing; sign nearby-release-unsigned.aab with the upload key before uploading to Play."; fi
           gh release create "android-v${{ github.run_number }}" $files --repo "${{ github.repository }}" --target "${{ github.sha }}" \
             --title "Nearby Android ${{ github.run_number }}" --notes "$note"
