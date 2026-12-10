@@ -1,0 +1,19 @@
+name: Diagnose map service
+on: workflow_dispatch
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts
+      - name: Each Overpass server
+        run: |
+          Q='[out:json][timeout:25];(nwr["amenity"="pharmacy"](around:5000,33.6938,73.0551););out center tags 150;'
+          for u in https://overpass-api.de/api/interpreter https://overpass.private.coffee/api/interpreter https://maps.mail.ru/osm/tools/overpass/api/interpreter https://overpass.kumi.systems/api/interpreter; do
+            curl -s -A "Nearby/1.0 (shahnawaz@sustainablesolution360.com)" -o /tmp/o.json -w "$u -> HTTP %{http_code} %{time_total}s\n" --data-urlencode "data=$Q" "$u"
+            python3 -c "import json;d=json.load(open('/tmp/o.json'));print('  elements',len(d.get('elements',[])),'remark',d.get('remark'))" 2>/dev/null || head -c 200 /tmp/o.json; echo
+          done
+      - name: Server code directly
+        run: node -e "import('./server/osm.js').then(async m=>{const t=Date.now();const r=await m.nearbyPlaces(33.6938,73.0551,'pharmacy',5);console.log('results',r.length,'failed',r.failed,'ms',Date.now()-t);console.log(r.slice(0,3))})"
