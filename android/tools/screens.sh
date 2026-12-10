@@ -19,7 +19,8 @@ PY
 }
 adb install -r "$APK"
 adb shell pm grant $PKG android.permission.ACCESS_FINE_LOCATION; adb shell pm grant $PKG android.permission.ACCESS_COARSE_LOCATION
-(while true; do adb emu geo fix 73.0551 33.6938 >/dev/null 2>&1; sleep 3; done) &   # Islamabad (F-7 Markaz)
+(for i in $(seq 1 60); do adb emu geo fix 73.0551 33.6938 >/dev/null 2>&1; sleep 3; done) </dev/null >/dev/null 2>&1 &   # Islamabad (F-7 Markaz)
+GEO=$!
 adb shell settings put system screen_off_timeout 1800000
 adb logcat -c
 adb shell am start -n $PKG/com.resiliencetechlabs.nearby.MainActivity
@@ -39,6 +40,7 @@ tap_text "Add"; shot 09-add-signin 5
 adb shell input keyevent KEYCODE_BACK; sleep 2
 tap_text "Account"; shot 10-account 5
 adb shell "pidof $PKG" && echo "APP STILL RUNNING" || echo "APP NOT RUNNING"
+kill $GEO 2>/dev/null || true
 adb logcat -d > "$OUT/logcat.txt"
 grep -E "FATAL EXCEPTION" -A25 "$OUT/logcat.txt" > "$OUT/crashes.txt" || echo "no crashes" > "$OUT/crashes.txt"
 cat "$OUT/crashes.txt" | head -60
