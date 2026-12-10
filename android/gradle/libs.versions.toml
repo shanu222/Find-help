@@ -18,8 +18,12 @@ libphonenumber = "8.13.55"
 credentials = "1.5.0"
 googleid = "1.1.1"
 coroutines = "1.10.2"
+playAds = "24.4.0"
+ump = "3.2.0"
 
 [libraries]
+play-ads = { module = "com.google.android.gms:play-services-ads", version.ref = "playAds" }
+ump = { module = "com.google.android.ump:user-messaging-platform", version.ref = "ump" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-lifecycle-runtime = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }

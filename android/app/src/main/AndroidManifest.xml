@@ -50,6 +50,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Google AdMob app "nearby". Ad units are set live in Admin → App & branding → Ads. -->
+        <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-3753880887983252~9484238110" />
+        <!-- Start the ads SDK in the background, so the first screen isn't slowed down. -->
+        <meta-data android:name="com.google.android.gms.ads.flag.OPTIMIZE_INITIALIZATION" android:value="true" />
+        <meta-data android:name="com.google.android.gms.ads.flag.OPTIMIZE_AD_LOADING" android:value="true" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

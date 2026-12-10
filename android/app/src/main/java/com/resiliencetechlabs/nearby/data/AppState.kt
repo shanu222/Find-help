@@ -50,6 +50,15 @@ data class AppConfig(val settings: JsonObject = JsonObject(emptyMap()), val ai: 
     fun page(which: String) = settings.obj("pages").s(which)
     val tileUrl get() = settings.obj("map").s("tileUrl")
     val tileAttribution get() = settings.obj("map").s("attribution")
+    // ---- Google AdMob (Admin → App & branding → Ads in the Android app) ----
+    private val ads get() = settings.obj("ads")
+    val adsOn get() = settings.obj("ads")?.let { if (it.containsKey("enabled")) it.bool("enabled") else true } ?: true
+    val adsTest get() = ads.bool("testMode")
+    val adBanner get() = ads.str("bannerId") ?: "ca-app-pub-3753880887983252/9329546636"
+    val adNative get() = ads.str("nativeId") ?: "ca-app-pub-3753880887983252/6474931395"
+    val adInterstitial get() = ads.str("interstitialId") ?: "ca-app-pub-3753880887983252/2133582896"
+    val adNativeEvery get() = ads.int("nativeEvery") ?: 6
+    val adInterstitialMinutes get() = ads.int("interstitialMinutes") ?: 5
     val aiSearch get() = ai.bool("search")
     val aiWrite get() = ai.bool("write")
     val aiPhotos get() = ai.bool("photos")

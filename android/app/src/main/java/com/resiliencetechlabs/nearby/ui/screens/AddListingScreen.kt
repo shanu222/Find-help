@@ -82,6 +82,8 @@ import com.resiliencetechlabs.nearby.data.str
 import com.resiliencetechlabs.nearby.data.s
 import com.resiliencetechlabs.nearby.ui.R
 import com.resiliencetechlabs.nearby.ui.components.AllCategoriesSheet
+import com.resiliencetechlabs.nearby.ui.components.Ads
+import com.resiliencetechlabs.nearby.ui.components.findActivity
 import com.resiliencetechlabs.nearby.ui.components.CategoryTile
 import com.resiliencetechlabs.nearby.ui.components.EmptyState
 import com.resiliencetechlabs.nearby.ui.components.MapHandle
@@ -182,6 +184,7 @@ fun AddListingScreen(nav: NavHostController, editId: String?) {
                 AppState.remember(listOf(p))
                 AppState.toast(if (p.status == "pending") "Sent! It goes live after a quick check." else if (editId != null) "Saved ✓" else "🎉 You're live on ${config.appName}!")
                 nav.popBackStack(); if (editId == null) nav.go(R.place(p.id))
+                if (editId == null) Ads.afterAction(ctx.findActivity())
             }.onFailure { error = it.message }
             busy = false
         }

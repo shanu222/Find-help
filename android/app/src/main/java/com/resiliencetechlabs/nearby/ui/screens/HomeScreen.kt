@@ -54,6 +54,7 @@ import com.resiliencetechlabs.nearby.data.Place
 import com.resiliencetechlabs.nearby.data.Repo
 import com.resiliencetechlabs.nearby.ui.R
 import com.resiliencetechlabs.nearby.ui.components.AllCategoriesSheet
+import com.resiliencetechlabs.nearby.ui.components.BannerAd
 import com.resiliencetechlabs.nearby.ui.components.CategoryTile
 import com.resiliencetechlabs.nearby.ui.components.EmptyState
 import com.resiliencetechlabs.nearby.ui.components.LocationSheet
@@ -83,7 +84,8 @@ fun HomeScreen(nav: NavHostController) {
     val scheme = MaterialTheme.colorScheme
     val popular = (config.popular.ifEmpty { country.popular }).filter { Catalog.get(it) != null && !Catalog.isHidden(it) }.take(12)
 
-    PullToRefreshBox(refreshing, { refreshing = true; refresh++; AppState.loadConfig() }) {
+    Column(Modifier.fillMaxWidth()) {
+    PullToRefreshBox(refreshing, { refreshing = true; refresh++; AppState.loadConfig() }, Modifier.weight(1f)) {
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
             item {
                 Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(scheme.primaryContainer, scheme.background))).statusBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
@@ -184,6 +186,8 @@ fun HomeScreen(nav: NavHostController) {
                 }
             }
         }
+    }
+    BannerAd()
     }
     if (showLoc) LocationSheet { showLoc = false }
     if (showAll) AllCategoriesSheet({ showAll = false }) { showAll = false; nav.go(R.results(it)) }

@@ -1104,7 +1104,11 @@ if (!prefs.countrySource || prefs.countrySource === 'guess') {
 updateLocLabel();
 googleRedirectResult();
 refreshCounts(); setInterval(() => { if (document.visibilityState === 'visible') refreshCounts(); }, 120000);
-loadConfig(() => { if (!location.hash.startsWith('#/admin') && !location.hash.startsWith('#/add') && !location.hash.startsWith('#/edit')) render(); });
+const onConfigChange = () => { if (!location.hash.startsWith('#/admin') && !location.hash.startsWith('#/add') && !location.hash.startsWith('#/edit')) render(); };
+loadConfig(onConfigChange);
+// Admin changes reach open pages too: check every minute and whenever the tab comes back.
+setInterval(() => { if (document.visibilityState === 'visible') loadConfig(onConfigChange); }, 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') loadConfig(onConfigChange); });
 if (!API) console.warn('NB_API not set: build with API_URL to connect to the server.');
 window.NB = { cfg, CATEGORIES, loc, setLoc, render, items, session, api, ApiError, pickArea: () => locationSheet(false), setCountry, get country() { return R; }, prefs };
 render();

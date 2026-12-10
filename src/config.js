@@ -11,7 +11,7 @@ function structuredCloneSafe(o) { return JSON.parse(JSON.stringify(o)); }
 
 function merge(s) {
   const d = DEFAULT_SETTINGS; const x = s || {};
-  return { ...d, ...x, banner: { ...d.banner, ...(x.banner || {}) }, maintenance: { ...d.maintenance, ...(x.maintenance || {}) }, features: { ...d.features, ...(x.features || {}) }, limits: { ...d.limits, ...(x.limits || {}) }, categories: { overrides: {}, custom: [], ...(x.categories || {}) }, pages: { ...d.pages, ...(x.pages || {}) }, firebase: { ...d.firebase, ...(x.firebase || {}) }, map: { ...d.map, ...(x.map || {}) } };
+  return { ...d, ...x, banner: { ...d.banner, ...(x.banner || {}) }, maintenance: { ...d.maintenance, ...(x.maintenance || {}) }, features: { ...d.features, ...(x.features || {}) }, limits: { ...d.limits, ...(x.limits || {}) }, categories: { overrides: {}, custom: [], ...(x.categories || {}) }, pages: { ...d.pages, ...(x.pages || {}) }, firebase: { ...d.firebase, ...(x.firebase || {}) }, map: { ...d.map, ...(x.map || {}) }, ads: { ...d.ads, ...(x.ads || {}) } };
 }
 
 function shade(hex, f) { // f < 0 darker, f > 0 lighter (mix with white)

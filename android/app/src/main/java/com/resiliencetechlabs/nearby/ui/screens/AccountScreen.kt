@@ -56,6 +56,8 @@ import com.resiliencetechlabs.nearby.data.Place
 import com.resiliencetechlabs.nearby.data.Repo
 import com.resiliencetechlabs.nearby.ui.R
 import com.resiliencetechlabs.nearby.ui.components.Actions
+import com.resiliencetechlabs.nearby.ui.components.Ads
+import com.resiliencetechlabs.nearby.ui.components.findActivity
 import com.resiliencetechlabs.nearby.ui.components.Badge
 import com.resiliencetechlabs.nearby.ui.components.CountrySheet
 import com.resiliencetechlabs.nearby.ui.components.PlaceThumb
@@ -135,6 +137,9 @@ fun AccountScreen(nav: NavHostController) {
         Choice(listOf("auto" to "Auto", "km" to "Kilometres", "mi" to "Miles"), units) { scope.launch { AppState.setUnits(it) } }
         Text("Appearance", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
         Choice(listOf("auto" to "System", "light" to "Light", "dark" to "Dark"), theme) { scope.launch { AppState.setTheme(it) } }
+
+        val adPrivacy by Ads.privacyOptionsRequired.collectAsState()
+        if (adPrivacy) SettingRow("Ad privacy choices", "") { ctx.findActivity()?.let { Ads.showPrivacyOptions(it) } }
 
         SectionHeader("About")
         listOf("about" to "About ${config.appName}", "privacy" to "Privacy policy", "terms" to "Terms of use").forEach { (k, t) -> SettingRow(t, "") { nav.go(R.page(k)) } }

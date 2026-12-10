@@ -91,4 +91,6 @@ dependencies {
     implementation(libs.credentials)
     implementation(libs.credentials.play)
     implementation(libs.googleid)
+    implementation(libs.play.ads)
+    implementation(libs.ump)
 }

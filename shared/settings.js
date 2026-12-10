@@ -20,6 +20,9 @@ export const DEFAULT_SETTINGS = {
   pages: { about: '', privacy: '', terms: '' }, // empty = built-in text
   ai: { instructions: '' }, // extra instructions added to every AI request
   map: { tileUrl: '', attribution: '' }, // empty = the build's TILE_URL, or OpenStreetMap
+  // Google AdMob in the Android app (AdMob app "nearby", ca-app-pub-3753880887983252~9484238110).
+  // Banner: bottom of Explore. Native: inside result lists. Interstitial: after publishing, at most every N minutes.
+  ads: { enabled: true, testMode: false, bannerId: 'ca-app-pub-3753880887983252/9329546636', nativeId: 'ca-app-pub-3753880887983252/6474931395', interstitialId: 'ca-app-pub-3753880887983252/2133582896', nativeEvery: 6, interstitialMinutes: 5 },
   // Firebase web app settings for Google sign-in (these values are public by design).
   firebase: { apiKey: 'AIzaSyCaC9e3v_idgU-3VOrS1kXY0LJCw-64QDw', authDomain: 'nearby-fdffb.firebaseapp.com', projectId: 'nearby-fdffb', appId: '1:202186714147:web:c218232706053ae0f99596' },
 };
@@ -31,6 +34,7 @@ const color = (v, d) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.
 const link = (v) => { const s = str(v, 300).trim(); return /^(https?:\/\/|#\/)/i.test(s) ? s : ''; };
 // Map tile address: https only, with {z}, {x} and {y} (e.g. MapTiler, Stadia, Thunderforest).
 const tileUrl = (v) => { const s = str(v, 400).trim(); return /^https:\/\/[^\s"'<>]+$/i.test(s) && s.includes('{z}') && s.includes('{x}') && s.includes('{y}') ? s : ''; };
+const adUnit = (v, d) => { if (v === undefined) return d; const s = str(v, 100).trim(); return s === '' || /^ca-app-pub-\d{10,20}\/\d{6,12}$/.test(s) ? s : d; };
 const slug = (v) => str(v, 40).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 /** Merges a (partial) admin edit over the current settings, keeping only known keys with valid values. */
@@ -58,6 +62,9 @@ export function cleanSettings(input, base = DEFAULT_SETTINGS, knownCategoryIds =
       return { apiKey: v('apiKey', /^[\w-]*$/), authDomain: v('authDomain', /^[a-z0-9.-]*$/i), projectId: v('projectId', /^[a-z0-9-]*$/), appId: v('appId', /^[\w:.-]*$/) }; })(),
     map: { tileUrl: sub('map').tileUrl !== undefined ? tileUrl(sub('map').tileUrl) : (b.map || DEFAULT_SETTINGS.map).tileUrl, attribution: str(sub('map').attribution ?? (b.map || DEFAULT_SETTINGS.map).attribution, 200).replace(/[<>"]/g, '') },
   };
+  const A = sub('ads'); const ba = { ...DEFAULT_SETTINGS.ads, ...(b.ads || {}) };
+  out.ads = { enabled: bool(A.enabled, ba.enabled), testMode: bool(A.testMode, ba.testMode), bannerId: adUnit(A.bannerId, ba.bannerId), nativeId: adUnit(A.nativeId, ba.nativeId), interstitialId: adUnit(A.interstitialId, ba.interstitialId),
+    nativeEvery: int(A.nativeEvery ?? ba.nativeEvery, 0, 50, 6), interstitialMinutes: int(A.interstitialMinutes ?? ba.interstitialMinutes, 0, 1440, 5) };
   for (const k of Object.keys(DEFAULT_SETTINGS.features)) out.features[k] = bool(sub('features')[k], b.features[k]);
   const L = sub('limits');
   out.limits = { maxPhotos: int(L.maxPhotos ?? b.limits.maxPhotos, 1, 12, 6), maxListingsPerUser: int(L.maxListingsPerUser ?? b.limits.maxListingsPerUser, 1, 500, 20), autoHideReports: int(L.autoHideReports ?? b.limits.autoHideReports, 1, 100, 5), aiSearchesPerHour: int(L.aiSearchesPerHour ?? b.limits.aiSearchesPerHour, 0, 1000, 30), requestsPerDay: int(L.requestsPerDay ?? b.limits.requestsPerDay, 0, 100, 5), requestRadiusKm: int(L.requestRadiusKm ?? b.limits.requestRadiusKm, 1, 100, 15) };

@@ -73,6 +73,8 @@ import com.resiliencetechlabs.nearby.data.Repo
 import com.resiliencetechlabs.nearby.data.jsonOf
 import com.resiliencetechlabs.nearby.ui.R
 import com.resiliencetechlabs.nearby.ui.components.Actions
+import com.resiliencetechlabs.nearby.ui.components.Ads
+import com.resiliencetechlabs.nearby.ui.components.findActivity
 import com.resiliencetechlabs.nearby.ui.components.AllCategoriesSheet
 import com.resiliencetechlabs.nearby.ui.components.Badge
 import com.resiliencetechlabs.nearby.ui.components.EmptyState
@@ -262,7 +264,7 @@ private fun ComposeRequest(cat0: String?, text0: String, onDone: () -> Unit, onC
             if (error == null && l != null) { busy = true; scope.launch {
                 runCatching { Repo.postRequest(jsonOf("category" to cat, "title" to title.trim(), "details" to details.trim(), "urgency" to urgency, "photos" to photos.toList(),
                     "lat" to l.lat, "lng" to l.lng, "area" to l.label.take(80), "country" to country.cc)) }
-                    .onSuccess { n -> AppState.toast(if (n > 0) "Sent to $n pro${if (n == 1) "" else "s"} nearby ✓" else "Posted ✓ We'll show it to pros as they join."); onDone() }
+                    .onSuccess { n -> AppState.toast(if (n > 0) "Sent to $n pro${if (n == 1) "" else "s"} nearby ✓" else "Posted ✓ We'll show it to pros as they join."); onDone(); Ads.afterAction(ctx.findActivity()) }
                     .onFailure { error = it.message }
                 busy = false } }
         }, Modifier.fillMaxWidth().padding(20.dp).height(52.dp), enabled = !busy) {

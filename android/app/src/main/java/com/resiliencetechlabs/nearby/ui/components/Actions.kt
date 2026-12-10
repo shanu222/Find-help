@@ -40,3 +40,10 @@ fun statusOf(p: Place): OpenStatus = when {
     !p.hoursText.isNullOrBlank() -> OpenStatus(null, "Hours: ${p.hoursText}")
     else -> OpenStatus(null, "")
 }
+
+/** The activity behind a Compose context (for full-screen ads and consent forms). */
+tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

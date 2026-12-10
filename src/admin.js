@@ -55,7 +55,7 @@ export function viewAdmin(ctx) {
   async function loadSettings() { const r = await api('/api/admin/settings'); S = r.settings; return r; }
   async function saveSettings(btn, patch) {
     btn && (btn.disabled = true);
-    try { const r = await api('/api/admin/settings', { method: 'PUT', body: patch || S }); S = r.settings; setConfig(S); toast('Saved. The website and the Android app update on their next start.', 'ok'); return true; }
+    try { const r = await api('/api/admin/settings', { method: 'PUT', body: patch || S }); S = r.settings; setConfig(S); toast('Saved. The website and the Android app pick this up within a minute.', 'ok'); return true; }
     catch (e) { toast(e.message, 'bad'); return false; } finally { btn && (btn.disabled = false); }
   }
   const field = (path, label, opts = {}) => {
@@ -87,8 +87,8 @@ export function viewAdmin(ctx) {
     },
 
     async app() {
-      await loadSettings(); S.map = S.map || { tileUrl: '', attribution: '' };
-      body.innerHTML = head('App & branding', 'Name, colours, texts and the announcement bar. Changes reach the website and the Android app on their next start, no new build needed.') + `<div class="box">
+      await loadSettings(); S.map = S.map || { tileUrl: '', attribution: '' }; S.ads = S.ads || {};
+      body.innerHTML = head('App & branding', 'Name, colours, texts and the announcement bar. Changes reach the website and the Android app within a minute, no new build needed.') + `<div class="box">
         ${field('appName', 'App name', { maxlen: 40 })}${field('tagline', 'Tagline (browser tab and share text)', { maxlen: 80 })}
         <div class="field"><label>Brand colour</label><div class="row" style="gap:10px"><input type="color" data-k="brandColor" value="${esc(S.brandColor)}" style="width:56px;height:44px;border:0;background:none"><span class="muted">${esc(S.brandColor)}</span></div></div>
         ${field('heroTitle', 'Home title', { maxlen: 60 })}${field('heroHighlight', 'Home title, coloured part', { maxlen: 40 })}${field('heroText', 'Home subtitle', { maxlen: 200 })}
@@ -98,6 +98,11 @@ export function viewAdmin(ctx) {
         <div class="box"><h2>Map tiles</h2><p class="muted" style="margin-top:0">Leave empty to use free OpenStreetMap tiles. For heavy traffic, paste a provider's address, e.g. MapTiler: <code>https://api.maptiler.com/maps/streets-v2/{z}/{x}/{y}.png?key=YOUR_KEY</code></p>
           ${field('map.tileUrl', 'Tile address (https, with {z} {x} {y})', { maxlen: 400, ph: 'https://api.maptiler.com/maps/streets-v2/{z}/{x}/{y}.png?key=…' })}${field('map.attribution', 'Credit shown on the map', { maxlen: 200, ph: '© MapTiler © OpenStreetMap contributors' })}
           <small class="muted">The key in this address is visible to visitors (that's normal for map tiles); restrict it to your domains in the provider's dashboard.</small></div>
+        <div class="box"><h2>Ads in the Android app (Google AdMob)</h2><p class="muted" style="margin-top:0">The website shows no ads. Changes reach the app within a minute. AdMob app ID (built into the app): <code>ca-app-pub-3753880887983252~9484238110</code></p>
+          ${field('ads.enabled', 'Show ads in the app', { type: 'bool' })}${field('ads.testMode', 'Test mode (Google test ads; use while testing on your own phone)', { type: 'bool' })}
+          ${field('ads.bannerId', 'Banner ad unit (bottom of Explore)', { maxlen: 100, ph: 'ca-app-pub-…/…' })}${field('ads.nativeId', 'Native ad unit (inside result lists)', { maxlen: 100, ph: 'ca-app-pub-…/…' })}${field('ads.interstitialId', 'Full-screen ad unit (after publishing a listing or a job)', { maxlen: 100, ph: 'ca-app-pub-…/…' })}
+          ${field('ads.nativeEvery', 'One native ad after every N results (0 = none)', { type: 'number', min: 0, max: 50 })}${field('ads.interstitialMinutes', 'At most one full-screen ad every N minutes (0 = none)', { type: 'number', min: 0, max: 1440 })}
+          <small class="muted">Leave a unit empty to turn that ad type off. Never tap your own live ads — turn on test mode instead.</small></div>
         <div class="box"><h2>Maintenance mode</h2>${field('maintenance.on', 'Turn on maintenance mode', { type: 'bool', help: 'Visitors see the message below. You can still use the admin panel.' })}${field('maintenance.text', 'Message', { type: 'area', rows: 2, max: 300 })}</div>${saveBar()}`;
       bindFields(body); bindSave();
     },

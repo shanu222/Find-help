@@ -51,6 +51,7 @@ import com.resiliencetechlabs.nearby.ui.components.EmptyState
 import com.resiliencetechlabs.nearby.ui.components.LoadingList
 import com.resiliencetechlabs.nearby.ui.components.LocationSheet
 import com.resiliencetechlabs.nearby.ui.components.MiniCard
+import com.resiliencetechlabs.nearby.ui.components.NativeAdCard
 import com.resiliencetechlabs.nearby.ui.components.OsmMap
 import com.resiliencetechlabs.nearby.ui.components.PlaceCard
 import com.resiliencetechlabs.nearby.ui.components.statusOf
@@ -131,7 +132,11 @@ fun ResultsScreen(nav: NavHostController, cat0: String?, q: String?, open0: Bool
                             { if (error != null) refresh++ else if (radius < steps.last().first) radius = steps.last().first else nav.go(R.requests("new")) })
                     } }
                     else -> LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(list, key = { it.id }) { p -> PlaceCard(p) { nav.go(R.place(p.id)) } }
+                        val every = config.adNativeEvery
+                        list.forEachIndexed { i, p ->
+                            item(key = p.id) { PlaceCard(p) { nav.go(R.place(p.id)) } }
+                            if (every > 0 && (i + 1) % every == 0 && i < list.lastIndex) item(key = "ad-$i") { NativeAdCard(i / every) }
+                        }
                         if (cat != null && config.feature("requests")) item {
                             Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("Want quotes instead?", fontWeight = FontWeight.Bold)
