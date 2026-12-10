@@ -36,7 +36,7 @@ shot 00-onboarding 10
 tap_text "Next"; shot 01-onboarding-2
 tap_text "Skip"; shot 02-onboarding-last
 tap_text "Use my location"; shot 03-home 20
-adb shell input swipe 540 1500 540 900 400; shot 04-home-scrolled 6
+adb shell input swipe 540 1150 540 550 400; shot 04-home-scrolled 6
 tap_text "Pharmacy"; shot 05-results 25
 adb shell input tap 400 760; shot 06-place 12
 tabs; tap_text "Map"; shot 07-map 20
